@@ -1262,6 +1262,7 @@ class DrawAnimationDialog(QDialog):
         self.db = db
         self.draw_name = draw_name
         self._is_grand_prize = ("الجائزة الكبرى" in self.draw_name)
+        self._is_excluded_draw = ("قرعة المستبعدين" in self.draw_name)
         self.winners_per_category = max(1, int(winners_per_category or 1))
         self.current_winner_round = 0
         self._cat_winners_target = 1
@@ -1406,7 +1407,11 @@ class DrawAnimationDialog(QDialog):
             target_cycle = 1
 
         if info:
-            if self._is_grand_prize:
+            if self._is_excluded_draw:
+                q_entries = info.get("excluded_qualified_entries", [])
+                p_entries = info.get("excluded_previous_winners_entries", [])
+                x_entries = info.get("excluded_other_entries", [])
+            elif self._is_grand_prize:
                 q_entries = info.get("grand_qualified_entries", [])
                 p_entries = info.get("grand_previous_winners_entries", [])
                 x_entries = info.get("grand_excluded_entries", [])
@@ -1527,7 +1532,14 @@ class DrawAnimationDialog(QDialog):
 
         title_vbox = QVBoxLayout()
         title_vbox.setSpacing(2)
-        if self._is_grand_prize:
+        if self._is_excluded_draw:
+            step_lbl = QLabel(
+                f"⚖️ الفئة ({self.current_cat_index + 1} من {len(self.categories)}) — قرعة المستبعدين | المستبعدون فقط ممن لم يفوزوا مسبقاً"
+            )
+            main_title = QLabel(
+                f"📋 تقرير المستبعدين الداخلين في السحب — فئة: {cat_name}  |  عدد المؤهلين: ({len(q_entries)})"
+            )
+        elif self._is_grand_prize:
             p_range = info.get("grand_period_range", "")
             range_txt = f"  ({p_range})" if p_range else ""
             step_lbl = QLabel(
@@ -1549,7 +1561,7 @@ class DrawAnimationDialog(QDialog):
         top_lay.addLayout(title_vbox, 1)
 
         # قائمة منسدلة لتغيير الدورة مباشرة من التقرير عند الحاجة (للأسبوعية والتحفيزية)
-        if info and not self._is_grand_prize:
+        if info and not self._is_grand_prize and not self._is_excluded_draw:
             cycle_box_lay = QHBoxLayout()
             lbl_ch = QLabel("تغيير الدورة:")
             lbl_ch.setStyleSheet("font-size: 12px; color: #fef08a; font-weight: bold; border: none; background: transparent;")
@@ -1704,8 +1716,14 @@ class DrawAnimationDialog(QDialog):
 
             return frame
 
-        # أ) قسم المؤهلين في هذه الدورة (أرقام المشتركين فقط)
-        q_formatted = [(e["number"], "") for e in q_entries]
+        # أ) قسم المؤهلين في هذه الدورة (أرقام المشتركين فقط، أو مع المدفوع لقرعة المستبعدين)
+        if self._is_excluded_draw:
+            q_formatted = [
+                (e["number"], f"{e.get('name', '')} | مدفوع: {float(e.get('paid_amount', 0.0)):,.0f}")
+                for e in q_entries
+            ]
+        else:
+            q_formatted = [(e["number"], "") for e in q_entries]
         q_numbers_summary = " ، ".join(e["number"] for e in q_entries) if q_entries else "لا يوجد"
         sections_lay.addWidget(
             _build_section_card(
@@ -1971,18 +1989,40 @@ class DrawAnimationDialog(QDialog):
         if not w_season_id and self.parent() and hasattr(self.parent(), 'combo_header_season'):
             w_season_id = self.parent().combo_header_season.currentData()
 
-        if "الجائزة الكبرى" in self.draw_name:
-            saved_draw_type = self.draw_name
+        if self._is_excluded_draw:
+            saved_draw_type = "قرعة المستبعدين"
+            actual_paid = float(
+                self.db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+                .filter(
+                    db_mod.Payment.subscriber_id == winner_sub.id,
+                    db_mod.Payment.is_paid == True,
+                )
+                .scalar()
+                or 0.0
+            )
+            new_w = db_mod.Winner(
+                subscriber_number=winner_sub.subscriber_number,
+                draw_type=saved_draw_type,
+                draw_date=datetime.datetime.now(),
+                cycle_number=None,
+                is_received=False,
+                payout_amount=actual_paid,
+                payout_note="قرعة المستبعدين — بانتظار إتمام التسوية المالية من واجهة المشترك",
+                season_id=w_season_id,
+            )
         else:
-            saved_draw_type = f"{self.draw_name} - {cat_name}"
+            if "الجائزة الكبرى" in self.draw_name:
+                saved_draw_type = self.draw_name
+            else:
+                saved_draw_type = f"{self.draw_name} - {cat_name}"
 
-        new_w = db_mod.Winner(
-            subscriber_number=winner_sub.subscriber_number,
-            draw_type=saved_draw_type,
-            draw_date=datetime.datetime.now(),
-            cycle_number=cycle_num,
-            season_id=w_season_id
-        )
+            new_w = db_mod.Winner(
+                subscriber_number=winner_sub.subscriber_number,
+                draw_type=saved_draw_type,
+                draw_date=datetime.datetime.now(),
+                cycle_number=cycle_num,
+                season_id=w_season_id
+            )
         self.db.add(new_w)
         self.db.commit()
 
@@ -3852,6 +3892,153 @@ class JoinAnotherCategoryDialog(QDialog):
             ModernDialog(self, "خطأ", f"فشل إتمام الاشتراك: {e}").exec()
 
 
+class ExcludedSettlementDialog(QDialog):
+    """بطاقة التسوية المالية الخاصة بالمشترك المستبعد الفائز بقرعة المستبعدين فقط."""
+    def __init__(self, parent, sub, winner_record, db):
+        super().__init__(parent)
+        self.sub = sub
+        self.winner = winner_record
+        self.db = db
+        self.setWindowTitle(f"بطاقة التسوية المالية — {sub.name}")
+        fit_dialog_to_screen(self, 520, fixed_width=True)
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+
+        # حساب البيانات المالية الفعلية للمشترك
+        self.total_paid = float(
+            db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+            .filter(db_mod.Payment.subscriber_id == sub.id, db_mod.Payment.is_paid == True)
+            .scalar()
+            or 0.0
+        )
+        self.total_unpaid = float(
+            db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+            .filter(db_mod.Payment.subscriber_id == sub.id, db_mod.Payment.is_paid == False)
+            .scalar()
+            or 0.0
+        )
+        cat_obj = db.query(db_mod.Category).filter(db_mod.Category.name == sub.category).first() if sub.category else None
+        self.cat_prize = float(getattr(cat_obj, 'prize_amount', 0.0) or 0.0)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setSpacing(14)
+
+        title = QLabel("⚖️ بطاقة التسوية المالية (مستبعد فائز)")
+        title.setObjectName("SectionTitle")
+        title.setStyleSheet("font-size: 16px; font-weight: 900; color: #b45309;")
+        layout.addWidget(title)
+
+        # ملخص بيانات المشترك والحساب
+        info_card = QFrame()
+        info_card.setStyleSheet("""
+            QFrame {
+                background-color: #fffbeb;
+                border: 1.5px solid #f59e0b;
+                border-radius: 10px;
+                padding: 10px;
+            }
+        """)
+        info_lay = QVBoxLayout(info_card)
+        info_lay.setSpacing(6)
+        draw_dt = winner_record.draw_date.strftime("%Y-%m-%d") if winner_record.draw_date else "-"
+        status_txt = "✅ تمت التسوية والتسليم" if winner_record.is_received else "⏳ بانتظار إتمام التسوية"
+        info_lay.addWidget(QLabel(
+            f"<b>المشترك:</b> {sub.name or '-'}  |  <b>رقم الحساب:</b> #{sub.subscriber_number or '-'}<br>"
+            f"<b>الفئة:</b> {sub.category or '-'}  |  <b>تاريخ السحب:</b> {draw_dt}<br>"
+            f"<b>الحالة:</b> {status_txt}"
+        ))
+        info_lay.addWidget(QLabel(
+            f"• <b>إجمالي ما دفعه المشترك فعلياً:</b> <span style='color:#059669;'>{self.total_paid:,.2f} ر.ي</span><br>"
+            f"• <b>إجمالي الأقساط غير المسددة عليه:</b> <span style='color:#dc2626;'>{self.total_unpaid:,.2f} ر.ي</span><br>"
+            f"• <b>قيمة جائزة الفئة الكاملة:</b> <span style='color:#1d4ed8;'>{self.cat_prize:,.2f} ر.ي</span>"
+        ))
+        layout.addWidget(info_card)
+
+        form = QFormLayout()
+        form.setSpacing(10)
+
+        self.cb_mode = QComboBox()
+        self.cb_mode.addItem("استرداد ما دفعه المشترك فعلياً (تصفية حساب)", "refund_paid")
+        self.cb_mode.addItem("مقاصة من جائزة الفئة (الجائزة − غير المسدد)", "offset_prize")
+        self.cb_mode.currentIndexChanged.connect(self._recalculate_amount)
+        form.addRow("طريقة التسوية:", self.cb_mode)
+
+        self.ent_deduction = QLineEdit("0")
+        self.ent_deduction.setPlaceholderText("0")
+        self.ent_deduction.textChanged.connect(self._recalculate_amount)
+        form.addRow("خصم / رسوم إدارية (اختياري):", self.ent_deduction)
+
+        initial_payout = float(winner_record.payout_amount or 0.0) if (winner_record.is_received or (winner_record.payout_amount or 0) > 0) else self.total_paid
+        self.ent_payout = QLineEdit(f"{initial_payout:.2f}")
+        self.ent_payout.setStyleSheet("font-weight: bold; font-size: 14px; color: #065f46;")
+        form.addRow("المبلغ الفعلي للصرف (payout_amount):", self.ent_payout)
+
+        self.ent_note = QLineEdit(winner_record.payout_note or "")
+        self.ent_note.setPlaceholderText("ملاحظات التسوية المالية...")
+        form.addRow("ملاحظة التسوية:", self.ent_note)
+
+        layout.addLayout(form)
+
+        btn_row = QHBoxLayout()
+        btn_save = QPushButton("✅ اعتماد التسوية وحفظ المبلغ الفعلي")
+        btn_save.setObjectName("PrimaryBtn")
+        btn_save.setStyleSheet("background-color: #d97706; color: white; font-weight: bold; height: 40px; border-radius: 8px;")
+        btn_save.clicked.connect(self.save_settlement)
+
+        btn_cancel = QPushButton("إلغاء")
+        btn_cancel.setObjectName("DangerBtn")
+        btn_cancel.setFixedHeight(40)
+        btn_cancel.clicked.connect(self.reject)
+
+        btn_row.addWidget(btn_save)
+        btn_row.addWidget(btn_cancel)
+        layout.addLayout(btn_row)
+
+    def _recalculate_amount(self):
+        try:
+            ded = float(self.ent_deduction.text().strip() or "0")
+            if ded < 0:
+                ded = 0.0
+        except ValueError:
+            ded = 0.0
+
+        mode = self.cb_mode.currentData()
+        if mode == "offset_prize":
+            calc = max(0.0, self.cat_prize - self.total_unpaid - ded)
+        else:
+            calc = max(0.0, self.total_paid - ded)
+        self.ent_payout.setText(f"{calc:.2f}")
+
+    def save_settlement(self):
+        try:
+            final_amt = float(self.ent_payout.text().strip())
+            if final_amt < 0:
+                raise ValueError()
+        except ValueError:
+            QMessageBox.warning(self, "تنبيه", "يرجى إدخال مبلغ فعلي صالح (رقم غير سالب).")
+            return
+
+        mode_lbl = self.cb_mode.currentText()
+        user_note = self.ent_note.text().strip()
+        full_note = user_note if user_note else f"تسوية مالية ({mode_lbl})"
+
+        try:
+            self.winner.payout_amount = final_amt
+            self.winner.is_received = True
+            self.winner.received_date = datetime.datetime.now()
+            self.winner.payout_note = full_note
+            self.db.commit()
+            ModernDialog(
+                self,
+                "تمت التسوية بنجاح",
+                f"تم اعتماد التسوية المالية للمشترك ({self.sub.name}) وتسجيل المبلغ الفعلي: {final_amt:,.2f} ر.ي في جدول الفائزين (قرعة المستبعدين)."
+            ).exec()
+            self.accept()
+        except Exception as e:
+            self.db.rollback()
+            ModernDialog(self, "خطأ", f"تعذر حفظ التسوية المالية: {e}").exec()
+
+
 class AccountDetailsDialog(QDialog):
     def __init__(self, parent, sub_id, db):
         super().__init__(parent)
@@ -3930,6 +4117,28 @@ class AccountDetailsDialog(QDialog):
         """)
         self.btn_join_other_cat.clicked.connect(self.open_join_another_category_dialog)
         header_top.addWidget(self.btn_join_other_cat)
+
+        # زر التسوية المالية — يظهر فقط للمشترك المستبعد الفائز بقرعة المستبعدين
+        self.btn_excluded_settlement = QPushButton("⚖️ تسوية مالية")
+        self.btn_excluded_settlement.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_excluded_settlement.setToolTip("فتح بطاقة التسوية المالية للمشترك المستبعد الفائز بقرعة المستبعدين")
+        self.btn_excluded_settlement.setStyleSheet("""
+            QPushButton {
+                background-color: #d97706;
+                color: white;
+                font-weight: 900;
+                font-size: 11px;
+                padding: 5px 10px;
+                border-radius: 8px;
+                border: 1.5px solid #fcd34d;
+            }
+            QPushButton:hover {
+                background-color: #b45309;
+            }
+        """)
+        self.btn_excluded_settlement.clicked.connect(self.open_excluded_settlement_dialog)
+        self.btn_excluded_settlement.hide()
+        header_top.addWidget(self.btn_excluded_settlement)
         layout.addLayout(header_top)
 
         # الصف الثاني من الرأس: أزرار الإجراءات المالية والتصدير (موزعة بشكل متجاوب لا يتجاوز عرض الشاشة)
@@ -4352,6 +4561,41 @@ class AccountDetailsDialog(QDialog):
                 self.btn_switch_cat_account.show()
             else:
                 self.btn_switch_cat_account.hide()
+
+        # إظهار زر التسوية المالية فقط للمشترك المستبعد الفائز بقرعة المستبعدين
+        if hasattr(self, "btn_excluded_settlement"):
+            ex_winner = self._get_excluded_draw_winner(sub)
+            if ex_winner:
+                if ex_winner.is_received:
+                    self.btn_excluded_settlement.setText(f"✅ تسوية مالية ({float(ex_winner.payout_amount or 0):,.0f})")
+                else:
+                    self.btn_excluded_settlement.setText("⚖️ تسوية مالية (مستبعد فائز)")
+                self.btn_excluded_settlement.show()
+            else:
+                self.btn_excluded_settlement.hide()
+
+    def _get_excluded_draw_winner(self, sub):
+        """إرجاع سجل فوز قرعة المستبعدين فقط إذا كان المشترك مستبعداً وفاز بقرعة المستبعدين."""
+        if not sub or (sub.status or "").strip().lower() != "excluded" or not sub.subscriber_number:
+            return None
+        q = self.db.query(db_mod.Winner).filter(
+            db_mod.Winner.subscriber_number == sub.subscriber_number,
+            db_mod.Winner.draw_type.contains("قرعة المستبعدين"),
+        )
+        if getattr(sub, "season_id", None):
+            q = q.filter(db_mod.Winner.season_id == sub.season_id)
+        return q.order_by(db_mod.Winner.draw_date.desc()).first()
+
+    def open_excluded_settlement_dialog(self):
+        sub = self.db.get(db_mod.Subscriber, self.sub_id)
+        ex_winner = self._get_excluded_draw_winner(sub)
+        if not sub or not ex_winner:
+            ModernDialog(self, "تنبيه", "التسوية المالية متاحة فقط للمشترك المستبعد الفائز في قرعة المستبعدين.").exec()
+            return
+        dlg = ExcludedSettlementDialog(self, sub, ex_winner, self.db)
+        if dlg.exec():
+            self._changes_made = True
+            self._update_account_switcher_header()
 
     def show_linked_accounts_menu(self):
         """عرض قائمة بأرقام المشترك في جميع الفئات المشترك بها للانتقال الفوري بين حساباته."""
