@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import *
 import datetime
 import math
 import random
+import re
 import pandas as pd
 from PyQt6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QPushButton, QLabel, QFrame, QScrollArea, 
@@ -1261,6 +1262,7 @@ class DrawAnimationDialog(QDialog):
         self.db = db
         self.draw_name = draw_name
         self._is_grand_prize = ("الجائزة الكبرى" in self.draw_name)
+        self._is_excluded_draw = ("قرعة المستبعدين" in self.draw_name)
         self.winners_per_category = max(1, int(winners_per_category or 1))
         self.current_winner_round = 0
         self._cat_winners_target = 1
@@ -1405,7 +1407,11 @@ class DrawAnimationDialog(QDialog):
             target_cycle = 1
 
         if info:
-            if self._is_grand_prize:
+            if self._is_excluded_draw:
+                q_entries = info.get("excluded_qualified_entries", [])
+                p_entries = info.get("excluded_previous_winners_entries", [])
+                x_entries = info.get("excluded_other_entries", [])
+            elif self._is_grand_prize:
                 q_entries = info.get("grand_qualified_entries", [])
                 p_entries = info.get("grand_previous_winners_entries", [])
                 x_entries = info.get("grand_excluded_entries", [])
@@ -1526,7 +1532,14 @@ class DrawAnimationDialog(QDialog):
 
         title_vbox = QVBoxLayout()
         title_vbox.setSpacing(2)
-        if self._is_grand_prize:
+        if self._is_excluded_draw:
+            step_lbl = QLabel(
+                f"⚖️ الفئة ({self.current_cat_index + 1} من {len(self.categories)}) — قرعة المستبعدين | المستبعدون فقط ممن لم يفوزوا مسبقاً"
+            )
+            main_title = QLabel(
+                f"📋 تقرير المستبعدين الداخلين في السحب — فئة: {cat_name}  |  عدد المؤهلين: ({len(q_entries)})"
+            )
+        elif self._is_grand_prize:
             p_range = info.get("grand_period_range", "")
             range_txt = f"  ({p_range})" if p_range else ""
             step_lbl = QLabel(
@@ -1548,7 +1561,7 @@ class DrawAnimationDialog(QDialog):
         top_lay.addLayout(title_vbox, 1)
 
         # قائمة منسدلة لتغيير الدورة مباشرة من التقرير عند الحاجة (للأسبوعية والتحفيزية)
-        if info and not self._is_grand_prize:
+        if info and not self._is_grand_prize and not self._is_excluded_draw:
             cycle_box_lay = QHBoxLayout()
             lbl_ch = QLabel("تغيير الدورة:")
             lbl_ch.setStyleSheet("font-size: 12px; color: #fef08a; font-weight: bold; border: none; background: transparent;")
@@ -1703,8 +1716,14 @@ class DrawAnimationDialog(QDialog):
 
             return frame
 
-        # أ) قسم المؤهلين في هذه الدورة (أرقام المشتركين فقط)
-        q_formatted = [(e["number"], "") for e in q_entries]
+        # أ) قسم المؤهلين في هذه الدورة (أرقام المشتركين فقط، أو مع المدفوع لقرعة المستبعدين)
+        if self._is_excluded_draw:
+            q_formatted = [
+                (e["number"], f"{e.get('name', '')} | مدفوع: {float(e.get('paid_amount', 0.0)):,.0f}")
+                for e in q_entries
+            ]
+        else:
+            q_formatted = [(e["number"], "") for e in q_entries]
         q_numbers_summary = " ، ".join(e["number"] for e in q_entries) if q_entries else "لا يوجد"
         sections_lay.addWidget(
             _build_section_card(
@@ -1970,18 +1989,40 @@ class DrawAnimationDialog(QDialog):
         if not w_season_id and self.parent() and hasattr(self.parent(), 'combo_header_season'):
             w_season_id = self.parent().combo_header_season.currentData()
 
-        if "الجائزة الكبرى" in self.draw_name:
-            saved_draw_type = self.draw_name
+        if self._is_excluded_draw:
+            saved_draw_type = "قرعة المستبعدين"
+            actual_paid = float(
+                self.db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+                .filter(
+                    db_mod.Payment.subscriber_id == winner_sub.id,
+                    db_mod.Payment.is_paid == True,
+                )
+                .scalar()
+                or 0.0
+            )
+            new_w = db_mod.Winner(
+                subscriber_number=winner_sub.subscriber_number,
+                draw_type=saved_draw_type,
+                draw_date=datetime.datetime.now(),
+                cycle_number=None,
+                is_received=False,
+                payout_amount=actual_paid,
+                payout_note="قرعة المستبعدين — بانتظار إتمام التسوية المالية من واجهة المشترك",
+                season_id=w_season_id,
+            )
         else:
-            saved_draw_type = f"{self.draw_name} - {cat_name}"
+            if "الجائزة الكبرى" in self.draw_name:
+                saved_draw_type = self.draw_name
+            else:
+                saved_draw_type = f"{self.draw_name} - {cat_name}"
 
-        new_w = db_mod.Winner(
-            subscriber_number=winner_sub.subscriber_number,
-            draw_type=saved_draw_type,
-            draw_date=datetime.datetime.now(),
-            cycle_number=cycle_num,
-            season_id=w_season_id
-        )
+            new_w = db_mod.Winner(
+                subscriber_number=winner_sub.subscriber_number,
+                draw_type=saved_draw_type,
+                draw_date=datetime.datetime.now(),
+                cycle_number=cycle_num,
+                season_id=w_season_id
+            )
         self.db.add(new_w)
         self.db.commit()
 
@@ -2415,18 +2456,48 @@ class CreateGroupBatchDialog(QDialog):
 
         # Season
         self.combo_season = QComboBox()
+        target_season_id = getattr(cat, 'season_id', None) if cat else None
         if hasattr(parent, 'db') and parent.db:
+            if not target_season_id and hasattr(parent, 'get_active_season_id'):
+                act_sid = parent.get_active_season_id()
+                if act_sid and act_sid != -1:
+                    target_season_id = act_sid
+            if not target_season_id:
+                curr_s = db_mod.get_current_season(parent.db)
+                target_season_id = curr_s.id if curr_s else None
+
             seasons = db_mod.get_all_seasons(parent.db)
             for s in seasons:
                 self.combo_season.addItem(s.name, s.id)
-            if cat and getattr(cat, 'season_id', None):
-                idx = self.combo_season.findData(cat.season_id)
+            if target_season_id:
+                idx = self.combo_season.findData(target_season_id)
                 if idx >= 0:
                     self.combo_season.setCurrentIndex(idx)
         form.addRow("الموسم التابع له:", self.combo_season)
         
-        # Name
-        default_name = f"{cat.name} - المجموعة 2" if cat else "فئة جديدة - المجموعة 1"
+        # Smart Name & Next Group Number (avoiding "المجموعة 2 - المجموعة 2")
+        base_name = (cat.name or "").strip() if cat else "فئة جديدة"
+        base_name = re.sub(r"\s*-\s*المجموعة\s*\d+\s*$", "", base_name).strip() or "فئة جديدة"
+        next_grp_num = 2 if cat else 1
+        existing_cat_names = set()
+        existing_prefixes = set()
+        if hasattr(parent, 'db') and parent.db:
+            try:
+                existing_cat_names = {
+                    (r[0] or "").strip()
+                    for r in parent.db.query(db_mod.Category.name).all()
+                }
+                while f"{base_name} - المجموعة {next_grp_num}" in existing_cat_names:
+                    next_grp_num += 1
+                # فحص البادئات المستخدمة لتجنب تعارض الأرقام مع مجموعات أخرى
+                sample_nums = parent.db.query(db_mod.SubscriberNumber.number).all()
+                for (n_val,) in sample_nums:
+                    if n_val and "-" in str(n_val):
+                        existing_prefixes.add(str(n_val).split("-", 1)[0].upper() + "-")
+            except Exception:
+                pass
+
+        default_name = f"{base_name} - المجموعة {next_grp_num}"
         self.ent_name = QLineEdit(default_name)
         form.addRow("اسم المجموعة الجديدة:", self.ent_name)
         
@@ -2457,7 +2528,12 @@ class CreateGroupBatchDialog(QDialog):
         
         num_form = QFormLayout()
         num_form.setSpacing(8)
-        self.ent_prefix = QLineEdit("G2-")
+        prefix_idx = next_grp_num
+        suggested_prefix = f"G{prefix_idx}-"
+        while suggested_prefix.upper() in existing_prefixes:
+            prefix_idx += 1
+            suggested_prefix = f"G{prefix_idx}-"
+        self.ent_prefix = QLineEdit(suggested_prefix)
         self.ent_num_start = QLineEdit("1")
         self.ent_num_end = QLineEdit("100")
         num_form.addRow("بادئة الأرقام (Prefix):", self.ent_prefix)
@@ -2486,13 +2562,68 @@ class CreateGroupBatchDialog(QDialog):
             QMessageBox.warning(self, "تنبيه", "يرجى كتابة اسم المجموعة.")
             return
         try:
-            float(self.ent_amount.text().strip())
-            float(self.ent_prize.text().strip())
-            int(self.ent_num_start.text().strip())
-            int(self.ent_num_end.text().strip())
+            amount = float(self.ent_amount.text().strip())
+            prize = float(self.ent_prize.text().strip())
+            cycles = int(self.ent_cycles.text().strip())
+            inst = int(self.ent_inst.text().strip())
+            num_start = int(self.ent_num_start.text().strip())
+            num_end = int(self.ent_num_end.text().strip())
         except ValueError:
-            QMessageBox.warning(self, "تنبيه", "يرجى التأكد من إدخال قيم رقمية صحيحة للمبالغ والأرقام.")
+            QMessageBox.warning(self, "تنبيه", "يرجى التأكد من إدخال قيم رقمية صحيحة للمبالغ والدورات والأرقام.")
             return
+
+        if amount <= 0 or prize < 0:
+            QMessageBox.warning(self, "تنبيه", "يجب أن يكون المبلغ اليومي أكبر من صفر ومبلغ الجائزة غير سالب.")
+            return
+        if cycles < 1 or inst < 1:
+            QMessageBox.warning(self, "تنبيه", "يجب أن يكون عدد الدورات وأقساط الدورة 1 على الأقل.")
+            return
+        if num_start < 1 or num_start > num_end:
+            QMessageBox.warning(self, "تنبيه", "يرجى التأكد من نطاق الأرقام (رقم البداية أصغر من أو يساوي النهاية).")
+            return
+        if (num_end - num_start + 1) > 5000:
+            QMessageBox.warning(self, "تنبيه", "الحد الأقصى لتوليد الأرقام في دفعة واحدة هو 5000 رقم.")
+            return
+
+        # التحقق من عدم تكرار اسم المجموعة أو تعارض أرقامها مع أرقام موجودة مسبقاً
+        parent = self.parent()
+        if parent is not None and hasattr(parent, 'db') and parent.db:
+            try:
+                if parent.db.query(db_mod.Category).filter(db_mod.Category.name == name).first():
+                    QMessageBox.warning(self, "تنبيه", "اسم المجموعة موجود بالفعل، يرجى اختيار اسم مختلف.")
+                    return
+
+                prefix = self.ent_prefix.text().strip()
+                generated = [
+                    f"{prefix}{i:02d}" if (num_end >= 10 and len(str(i)) < 2) else f"{prefix}{i}"
+                    for i in range(num_start, num_end + 1)
+                ]
+                gen_list = list(set(generated))
+                existing_nums = set()
+                existing_sub_nums = set()
+                for idx in range(0, len(gen_list), 500):
+                    chunk = gen_list[idx:idx + 500]
+                    existing_nums.update(
+                        r[0] for r in parent.db.query(db_mod.SubscriberNumber.number)
+                        .filter(db_mod.SubscriberNumber.number.in_(chunk)).all()
+                    )
+                    existing_sub_nums.update(
+                        r[0] for r in parent.db.query(db_mod.Subscriber.subscriber_number)
+                        .filter(db_mod.Subscriber.subscriber_number.in_(chunk)).all()
+                    )
+                conflicts = sorted(existing_nums | existing_sub_nums)
+                if conflicts:
+                    sample = "، ".join(conflicts[:5])
+                    QMessageBox.warning(
+                        self,
+                        "تعارض في أرقام المشتركين",
+                        f"الأرقام المولدة تتعارض مع أرقام موجودة مسبقاً في النظام (مثل: {sample}).\n\n"
+                        f"يرجى تغيير بادئة الأرقام (مثل G2- أو G3-) لمنع أي تداخل في الدخول أو القرعة."
+                    )
+                    return
+            except Exception:
+                pass
+
         self.accept()
 
 class ExcludeSubscriberDialog(QDialog):
@@ -2883,8 +3014,17 @@ class AddSubscriberDialog(QDialog):
         form.addRow("الموسم:", self.cb_season)
         
         self.cb_cat = QComboBox()
-        self.cb_cat.currentIndexChanged.connect(self.load_numbers)
+        self.cb_cat.currentIndexChanged.connect(self.on_category_changed)
         form.addRow("الفئة:", self.cb_cat)
+
+        self.lbl_group = QLabel("المجموعة:")
+        self.cb_group = QComboBox()
+        self.cb_group.currentIndexChanged.connect(self.load_numbers)
+        form.addRow(self.lbl_group, self.cb_group)
+        self.lbl_group.setVisible(False)
+        self.cb_group.setVisible(False)
+
+        self._grouped_categories = {}  # base_key -> list[Category]
         
         self.cb_num = QComboBox()
         self.cb_num.addItem("اختر الرقم...", None)
@@ -2904,26 +3044,111 @@ class AddSubscriberDialog(QDialog):
         self.btn_save.clicked.connect(self.validate_and_accept)
         layout.addWidget(self.btn_save)
 
+    @staticmethod
+    def _extract_group_display_label(cat_name: str) -> str:
+        m = re.search(r"(المجموعة\s*\d+)\s*$", (cat_name or "").strip())
+        if m:
+            return m.group(1)
+        return "المجموعة 1 (الأساسية)"
+
+    def _get_available_counts_by_cat(self, cat_ids: list) -> dict:
+        if not cat_ids:
+            return {}
+        try:
+            rows = (
+                self.db.query(db_mod.SubscriberNumber.category_id, func.count(db_mod.SubscriberNumber.id))
+                .filter(
+                    db_mod.SubscriberNumber.category_id.in_(cat_ids),
+                    db_mod.SubscriberNumber.is_reserved == False,
+                )
+                .group_by(db_mod.SubscriberNumber.category_id)
+                .all()
+            )
+            return {cid: int(cnt or 0) for cid, cnt in rows}
+        except Exception:
+            return {}
+
     def load_categories(self):
         self.cb_cat.blockSignals(True)
         self.cb_cat.clear()
         self.cb_cat.addItem("اختر الفئة...", None)
+        self._grouped_categories = {}
+
         season_id = self.cb_season.currentData()
-        q = self.db.query(db_mod.Category)
+        q = self.db.query(db_mod.Category).filter(db_mod.Category.is_active == True)
         if season_id:
             q = q.filter(db_mod.Category.season_id == season_id)
-        for cat in q.all():
-            self.cb_cat.addItem(cat.name, cat.id)
+        cats = q.order_by(db_mod.Category.id.asc()).all()
+
+        base_display_names = {}
+        for cat in cats:
+            base_key = db_mod.get_base_category_name(cat.name)
+            if not base_key:
+                base_key = (cat.name or "").strip()
+            if base_key not in self._grouped_categories:
+                self._grouped_categories[base_key] = []
+                # عرض الاسم الأساسي النظيف بدون لاحقة "- المجموعة X"
+                clean_disp = re.sub(r"\s*[-–—]?\s*المجموعة\s*\d+\s*$", "", (cat.name or "").strip()).strip() or (cat.name or "")
+                base_display_names[base_key] = clean_disp
+            self._grouped_categories[base_key].append(cat)
+
+        for base_key, grp_list in self._grouped_categories.items():
+            disp = base_display_names.get(base_key, base_key)
+            if len(grp_list) > 1:
+                disp = f"{disp} ({len(grp_list)} مجموعات)"
+            self.cb_cat.addItem(disp, base_key)
+
         self.cb_cat.blockSignals(False)
-        if hasattr(self, 'cb_num'):
-            self.load_numbers()
+        self.on_category_changed()
+
+    def on_category_changed(self):
+        base_key = self.cb_cat.currentData()
+        groups = self._grouped_categories.get(base_key, []) if base_key else []
+
+        self.cb_group.blockSignals(True)
+        self.cb_group.clear()
+
+        if len(groups) > 1:
+            avail_map = self._get_available_counts_by_cat([g.id for g in groups])
+            self.cb_group.addItem("اختر المجموعة...", None)
+            for g in groups:
+                g_lbl = self._extract_group_display_label(g.name)
+                avail = avail_map.get(g.id, 0)
+                avail_txt = f"متاح {avail}" if avail > 0 else "ممتلئة"
+                self.cb_group.addItem(f"{g_lbl} — ({avail_txt})", g.id)
+            self.lbl_group.setVisible(True)
+            self.cb_group.setVisible(True)
+        elif len(groups) == 1:
+            g = groups[0]
+            self.cb_group.addItem(g.name, g.id)
+            self.cb_group.setCurrentIndex(0)
+            self.lbl_group.setVisible(False)
+            self.cb_group.setVisible(False)
+        else:
+            self.lbl_group.setVisible(False)
+            self.cb_group.setVisible(False)
+
+        self.cb_group.blockSignals(False)
+        self.load_numbers()
+
+    def get_selected_category(self):
+        """إرجاع (cat_id, cat_name) الفعلي للمجموعة/الفئة المختارة."""
+        cat_id = self.cb_group.currentData()
+        if not cat_id:
+            return None, ""
+        base_key = self.cb_cat.currentData()
+        for g in self._grouped_categories.get(base_key, []):
+            if g.id == cat_id:
+                return g.id, g.name
+        cat_obj = self.db.get(db_mod.Category, cat_id)
+        return (cat_obj.id, cat_obj.name) if cat_obj else (None, "")
 
     def load_numbers(self):
         if not hasattr(self, 'cb_num'):
             return
         self.cb_num.clear()
         self.cb_num.addItem("اختر الرقم...", None)
-        cat_id = self.cb_cat.currentData()
+        cat_id, _ = self.get_selected_category()
         if cat_id:
             nums = self.db.query(db_mod.SubscriberNumber).filter(
                 db_mod.SubscriberNumber.category_id == cat_id,
@@ -2933,8 +3158,15 @@ class AddSubscriberDialog(QDialog):
                 self.cb_num.addItem(n.number, n.id)
 
     def validate_and_accept(self):
-        if not self.ent_name.text() or not self.ent_phone.text() or not self.cb_cat.currentData() or not self.cb_num.currentData() or not self.ent_pwd.text():
+        cat_id, _ = self.get_selected_category()
+        if not self.ent_name.text().strip() or not self.ent_phone.text().strip() or not self.cb_cat.currentData() or not self.ent_pwd.text():
             QMessageBox.warning(self, "خطأ", "يرجى ملء جميع الحقول")
+            return
+        if not cat_id:
+            QMessageBox.warning(self, "خطأ", "يرجى اختيار المجموعة أولاً")
+            return
+        if not self.cb_num.currentData():
+            QMessageBox.warning(self, "خطأ", "يرجى اختيار رقم المشترك")
             return
         if len(self.ent_pwd.text().strip()) < 6:
             QMessageBox.warning(self, "خطأ", "يجب أن تكون كلمة المرور 6 أحرف على الأقل")
@@ -3471,7 +3703,14 @@ class JoinAnotherCategoryDialog(QDialog):
         layout.addWidget(title)
 
         linked = db_mod.get_linked_subscriber_accounts(self.db, self.sub) if self.sub else []
-        self.subscribed_cats = {(a.category or "").strip() for a in linked if a.category}
+        target_season_id = self.sub.season_id if self.sub else None
+        self.subscribed_base_cats = {
+            db_mod.get_base_category_name(a.category)
+            for a in linked
+            if a.category
+            and (getattr(a, "status", None) or "").strip().lower() != "rejected"
+            and (target_season_id is None or getattr(a, "season_id", None) is None or a.season_id == target_season_id)
+        }
 
         info_txt = "الفئات المشترك بها حالياً: " + (
             " ، ".join(f"{a.category} (#{a.subscriber_number})" for a in linked) if linked else "لا يوجد"
@@ -3486,6 +3725,7 @@ class JoinAnotherCategoryDialog(QDialog):
 
         self.cb_cat = QComboBox()
         self.cb_cat.addItem("اختر الفئة الجديدة...", None)
+        self._grouped_categories = {}
 
         season_id = self.sub.season_id if self.sub else None
         q = self.db.query(db_mod.Category).filter(db_mod.Category.is_active == True)
@@ -3495,13 +3735,32 @@ class JoinAnotherCategoryDialog(QDialog):
         if not cats:
             cats = self.db.query(db_mod.Category).filter(db_mod.Category.is_active == True).order_by(db_mod.Category.id.asc()).all()
 
+        base_display = {}
         for c in cats:
-            c_name = (c.name or "").strip()
-            if c_name not in self.subscribed_cats:
-                self.cb_cat.addItem(f"{c.name} — ({c.amount:,.0f} ر.ي)", c.id)
+            bkey = db_mod.get_base_category_name(c.name)
+            if bkey in self.subscribed_base_cats:
+                continue
+            if bkey not in self._grouped_categories:
+                self._grouped_categories[bkey] = []
+                clean_disp = re.sub(r"\s*[-–—]?\s*المجموعة\s*\d+\s*$", "", (c.name or "").strip()).strip() or (c.name or "")
+                base_display[bkey] = f"{clean_disp} — ({c.amount:,.0f} ر.ي)"
+            self._grouped_categories[bkey].append(c)
 
-        self.cb_cat.currentIndexChanged.connect(self.load_numbers)
+        for bkey, grp_list in self._grouped_categories.items():
+            disp = base_display.get(bkey, bkey)
+            if len(grp_list) > 1:
+                disp = f"{disp} ({len(grp_list)} مجموعات)"
+            self.cb_cat.addItem(disp, bkey)
+
+        self.cb_cat.currentIndexChanged.connect(self.on_category_changed)
         form.addRow("الفئة المتاحة:", self.cb_cat)
+
+        self.lbl_group = QLabel("المجموعة:")
+        self.cb_group = QComboBox()
+        self.cb_group.currentIndexChanged.connect(self.load_numbers)
+        form.addRow(self.lbl_group, self.cb_group)
+        self.lbl_group.setVisible(False)
+        self.cb_group.setVisible(False)
 
         self.cb_num = QComboBox()
         self.cb_num.addItem("اختر الرقم...", None)
@@ -3524,10 +3783,39 @@ class JoinAnotherCategoryDialog(QDialog):
         btns.addWidget(btn_cancel)
         layout.addLayout(btns)
 
+    def on_category_changed(self):
+        bkey = self.cb_cat.currentData()
+        groups = self._grouped_categories.get(bkey, []) if bkey else []
+        self.cb_group.blockSignals(True)
+        self.cb_group.clear()
+        if len(groups) > 1:
+            self.cb_group.addItem("اختر المجموعة...", None)
+            for g in groups:
+                g_lbl = AddSubscriberDialog._extract_group_display_label(g.name)
+                avail = self.db.query(func.count(db_mod.SubscriberNumber.id)).filter(
+                    db_mod.SubscriberNumber.category_id == g.id,
+                    db_mod.SubscriberNumber.is_reserved == False
+                ).scalar() or 0
+                avail_txt = f"متاح {avail}" if avail > 0 else "ممتلئة"
+                self.cb_group.addItem(f"{g_lbl} — ({avail_txt})", g.id)
+            self.lbl_group.setVisible(True)
+            self.cb_group.setVisible(True)
+        elif len(groups) == 1:
+            g = groups[0]
+            self.cb_group.addItem(g.name, g.id)
+            self.cb_group.setCurrentIndex(0)
+            self.lbl_group.setVisible(False)
+            self.cb_group.setVisible(False)
+        else:
+            self.lbl_group.setVisible(False)
+            self.cb_group.setVisible(False)
+        self.cb_group.blockSignals(False)
+        self.load_numbers()
+
     def load_numbers(self):
         self.cb_num.clear()
         self.cb_num.addItem("اختر الرقم...", None)
-        cat_id = self.cb_cat.currentData()
+        cat_id = self.cb_group.currentData()
         if cat_id:
             nums = self.db.query(db_mod.SubscriberNumber).filter(
                 db_mod.SubscriberNumber.category_id == cat_id,
@@ -3537,10 +3825,10 @@ class JoinAnotherCategoryDialog(QDialog):
                 self.cb_num.addItem(n.number, n.id)
 
     def submit_join(self):
-        cat_id = self.cb_cat.currentData()
+        cat_id = self.cb_group.currentData()
         num_id = self.cb_num.currentData()
         if not cat_id or not num_id:
-            ModernDialog(self, "تنبيه", "يرجى اختيار الفئة والرقم المتاح.").exec()
+            ModernDialog(self, "تنبيه", "يرجى اختيار الفئة والمجموعة والرقم المتاح.").exec()
             return
 
         cat_obj = self.db.get(db_mod.Category, int(cat_id))
@@ -3549,14 +3837,21 @@ class JoinAnotherCategoryDialog(QDialog):
             return
 
         linked = db_mod.get_linked_subscriber_accounts(self.db, self.sub)
-        for acc in linked:
-            if (acc.category or "").strip() == (cat_obj.name or "").strip():
-                ModernDialog(
-                    self,
-                    "تنبيه",
-                    f"المشترك مسجل بالفعل في ({cat_obj.name}) برقم (#{acc.subscriber_number})، لا يمكن الاشتراك في نفس الفئة مرتين."
-                ).exec()
-                return
+        existing_same = db_mod.find_existing_account_in_same_base_category(
+            self.db,
+            self.sub.phone if self.sub else "",
+            cat_obj.name,
+            season_id=cat_obj.season_id or (self.sub.season_id if self.sub else None),
+            linked_accounts=linked,
+        )
+        if existing_same:
+            ModernDialog(
+                self,
+                "تنبيه",
+                f"المشترك مسجل بالفعل في نفس الفئة ({existing_same.category} — رقم #{existing_same.subscriber_number or '-'})،\n"
+                f"لا يُسمح بأكثر من حساب واحد في نفس الفئة مهما تعددت مجموعاتها."
+            ).exec()
+            return
 
         num_obj = self.db.get(db_mod.SubscriberNumber, int(num_id))
         if not num_obj or num_obj.is_reserved:
@@ -3595,6 +3890,153 @@ class JoinAnotherCategoryDialog(QDialog):
         except Exception as e:
             self.db.rollback()
             ModernDialog(self, "خطأ", f"فشل إتمام الاشتراك: {e}").exec()
+
+
+class ExcludedSettlementDialog(QDialog):
+    """بطاقة التسوية المالية الخاصة بالمشترك المستبعد الفائز بقرعة المستبعدين فقط."""
+    def __init__(self, parent, sub, winner_record, db):
+        super().__init__(parent)
+        self.sub = sub
+        self.winner = winner_record
+        self.db = db
+        self.setWindowTitle(f"بطاقة التسوية المالية — {sub.name}")
+        fit_dialog_to_screen(self, 520, fixed_width=True)
+        self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+
+        # حساب البيانات المالية الفعلية للمشترك
+        self.total_paid = float(
+            db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+            .filter(db_mod.Payment.subscriber_id == sub.id, db_mod.Payment.is_paid == True)
+            .scalar()
+            or 0.0
+        )
+        self.total_unpaid = float(
+            db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+            .filter(db_mod.Payment.subscriber_id == sub.id, db_mod.Payment.is_paid == False)
+            .scalar()
+            or 0.0
+        )
+        cat_obj = db.query(db_mod.Category).filter(db_mod.Category.name == sub.category).first() if sub.category else None
+        self.cat_prize = float(getattr(cat_obj, 'prize_amount', 0.0) or 0.0)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setSpacing(14)
+
+        title = QLabel("⚖️ بطاقة التسوية المالية (مستبعد فائز)")
+        title.setObjectName("SectionTitle")
+        title.setStyleSheet("font-size: 16px; font-weight: 900; color: #b45309;")
+        layout.addWidget(title)
+
+        # ملخص بيانات المشترك والحساب
+        info_card = QFrame()
+        info_card.setStyleSheet("""
+            QFrame {
+                background-color: #fffbeb;
+                border: 1.5px solid #f59e0b;
+                border-radius: 10px;
+                padding: 10px;
+            }
+        """)
+        info_lay = QVBoxLayout(info_card)
+        info_lay.setSpacing(6)
+        draw_dt = winner_record.draw_date.strftime("%Y-%m-%d") if winner_record.draw_date else "-"
+        status_txt = "✅ تمت التسوية والتسليم" if winner_record.is_received else "⏳ بانتظار إتمام التسوية"
+        info_lay.addWidget(QLabel(
+            f"<b>المشترك:</b> {sub.name or '-'}  |  <b>رقم الحساب:</b> #{sub.subscriber_number or '-'}<br>"
+            f"<b>الفئة:</b> {sub.category or '-'}  |  <b>تاريخ السحب:</b> {draw_dt}<br>"
+            f"<b>الحالة:</b> {status_txt}"
+        ))
+        info_lay.addWidget(QLabel(
+            f"• <b>إجمالي ما دفعه المشترك فعلياً:</b> <span style='color:#059669;'>{self.total_paid:,.2f} ر.ي</span><br>"
+            f"• <b>إجمالي الأقساط غير المسددة عليه:</b> <span style='color:#dc2626;'>{self.total_unpaid:,.2f} ر.ي</span><br>"
+            f"• <b>قيمة جائزة الفئة الكاملة:</b> <span style='color:#1d4ed8;'>{self.cat_prize:,.2f} ر.ي</span>"
+        ))
+        layout.addWidget(info_card)
+
+        form = QFormLayout()
+        form.setSpacing(10)
+
+        self.cb_mode = QComboBox()
+        self.cb_mode.addItem("استرداد ما دفعه المشترك فعلياً (تصفية حساب)", "refund_paid")
+        self.cb_mode.addItem("مقاصة من جائزة الفئة (الجائزة − غير المسدد)", "offset_prize")
+        self.cb_mode.currentIndexChanged.connect(self._recalculate_amount)
+        form.addRow("طريقة التسوية:", self.cb_mode)
+
+        self.ent_deduction = QLineEdit("0")
+        self.ent_deduction.setPlaceholderText("0")
+        self.ent_deduction.textChanged.connect(self._recalculate_amount)
+        form.addRow("خصم / رسوم إدارية (اختياري):", self.ent_deduction)
+
+        initial_payout = float(winner_record.payout_amount or 0.0) if (winner_record.is_received or (winner_record.payout_amount or 0) > 0) else self.total_paid
+        self.ent_payout = QLineEdit(f"{initial_payout:.2f}")
+        self.ent_payout.setStyleSheet("font-weight: bold; font-size: 14px; color: #065f46;")
+        form.addRow("المبلغ الفعلي للصرف (payout_amount):", self.ent_payout)
+
+        self.ent_note = QLineEdit(winner_record.payout_note or "")
+        self.ent_note.setPlaceholderText("ملاحظات التسوية المالية...")
+        form.addRow("ملاحظة التسوية:", self.ent_note)
+
+        layout.addLayout(form)
+
+        btn_row = QHBoxLayout()
+        btn_save = QPushButton("✅ اعتماد التسوية وحفظ المبلغ الفعلي")
+        btn_save.setObjectName("PrimaryBtn")
+        btn_save.setStyleSheet("background-color: #d97706; color: white; font-weight: bold; height: 40px; border-radius: 8px;")
+        btn_save.clicked.connect(self.save_settlement)
+
+        btn_cancel = QPushButton("إلغاء")
+        btn_cancel.setObjectName("DangerBtn")
+        btn_cancel.setFixedHeight(40)
+        btn_cancel.clicked.connect(self.reject)
+
+        btn_row.addWidget(btn_save)
+        btn_row.addWidget(btn_cancel)
+        layout.addLayout(btn_row)
+
+    def _recalculate_amount(self):
+        try:
+            ded = float(self.ent_deduction.text().strip() or "0")
+            if ded < 0:
+                ded = 0.0
+        except ValueError:
+            ded = 0.0
+
+        mode = self.cb_mode.currentData()
+        if mode == "offset_prize":
+            calc = max(0.0, self.cat_prize - self.total_unpaid - ded)
+        else:
+            calc = max(0.0, self.total_paid - ded)
+        self.ent_payout.setText(f"{calc:.2f}")
+
+    def save_settlement(self):
+        try:
+            final_amt = float(self.ent_payout.text().strip())
+            if final_amt < 0:
+                raise ValueError()
+        except ValueError:
+            QMessageBox.warning(self, "تنبيه", "يرجى إدخال مبلغ فعلي صالح (رقم غير سالب).")
+            return
+
+        mode_lbl = self.cb_mode.currentText()
+        user_note = self.ent_note.text().strip()
+        full_note = user_note if user_note else f"تسوية مالية ({mode_lbl})"
+
+        try:
+            self.winner.payout_amount = final_amt
+            self.winner.is_received = True
+            self.winner.received_date = datetime.datetime.now()
+            self.winner.payout_note = full_note
+            self.db.commit()
+            ModernDialog(
+                self,
+                "تمت التسوية بنجاح",
+                f"تم اعتماد التسوية المالية للمشترك ({self.sub.name}) وتسجيل المبلغ الفعلي: {final_amt:,.2f} ر.ي في جدول الفائزين (قرعة المستبعدين)."
+            ).exec()
+            self.accept()
+        except Exception as e:
+            self.db.rollback()
+            ModernDialog(self, "خطأ", f"تعذر حفظ التسوية المالية: {e}").exec()
 
 
 class AccountDetailsDialog(QDialog):
@@ -3675,6 +4117,28 @@ class AccountDetailsDialog(QDialog):
         """)
         self.btn_join_other_cat.clicked.connect(self.open_join_another_category_dialog)
         header_top.addWidget(self.btn_join_other_cat)
+
+        # زر التسوية المالية — يظهر فقط للمشترك المستبعد الفائز بقرعة المستبعدين
+        self.btn_excluded_settlement = QPushButton("⚖️ تسوية مالية")
+        self.btn_excluded_settlement.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_excluded_settlement.setToolTip("فتح بطاقة التسوية المالية للمشترك المستبعد الفائز بقرعة المستبعدين")
+        self.btn_excluded_settlement.setStyleSheet("""
+            QPushButton {
+                background-color: #d97706;
+                color: white;
+                font-weight: 900;
+                font-size: 11px;
+                padding: 5px 10px;
+                border-radius: 8px;
+                border: 1.5px solid #fcd34d;
+            }
+            QPushButton:hover {
+                background-color: #b45309;
+            }
+        """)
+        self.btn_excluded_settlement.clicked.connect(self.open_excluded_settlement_dialog)
+        self.btn_excluded_settlement.hide()
+        header_top.addWidget(self.btn_excluded_settlement)
         layout.addLayout(header_top)
 
         # الصف الثاني من الرأس: أزرار الإجراءات المالية والتصدير (موزعة بشكل متجاوب لا يتجاوز عرض الشاشة)
@@ -4097,6 +4561,41 @@ class AccountDetailsDialog(QDialog):
                 self.btn_switch_cat_account.show()
             else:
                 self.btn_switch_cat_account.hide()
+
+        # إظهار زر التسوية المالية فقط للمشترك المستبعد الفائز بقرعة المستبعدين
+        if hasattr(self, "btn_excluded_settlement"):
+            ex_winner = self._get_excluded_draw_winner(sub)
+            if ex_winner:
+                if ex_winner.is_received:
+                    self.btn_excluded_settlement.setText(f"✅ تسوية مالية ({float(ex_winner.payout_amount or 0):,.0f})")
+                else:
+                    self.btn_excluded_settlement.setText("⚖️ تسوية مالية (مستبعد فائز)")
+                self.btn_excluded_settlement.show()
+            else:
+                self.btn_excluded_settlement.hide()
+
+    def _get_excluded_draw_winner(self, sub):
+        """إرجاع سجل فوز قرعة المستبعدين فقط إذا كان المشترك مستبعداً وفاز بقرعة المستبعدين."""
+        if not sub or (sub.status or "").strip().lower() != "excluded" or not sub.subscriber_number:
+            return None
+        q = self.db.query(db_mod.Winner).filter(
+            db_mod.Winner.subscriber_number == sub.subscriber_number,
+            db_mod.Winner.draw_type.contains("قرعة المستبعدين"),
+        )
+        if getattr(sub, "season_id", None):
+            q = q.filter(db_mod.Winner.season_id == sub.season_id)
+        return q.order_by(db_mod.Winner.draw_date.desc()).first()
+
+    def open_excluded_settlement_dialog(self):
+        sub = self.db.get(db_mod.Subscriber, self.sub_id)
+        ex_winner = self._get_excluded_draw_winner(sub)
+        if not sub or not ex_winner:
+            ModernDialog(self, "تنبيه", "التسوية المالية متاحة فقط للمشترك المستبعد الفائز في قرعة المستبعدين.").exec()
+            return
+        dlg = ExcludedSettlementDialog(self, sub, ex_winner, self.db)
+        if dlg.exec():
+            self._changes_made = True
+            self._update_account_switcher_header()
 
     def show_linked_accounts_menu(self):
         """عرض قائمة بأرقام المشترك في جميع الفئات المشترك بها للانتقال الفوري بين حساباته."""

@@ -52,6 +52,46 @@ class SettingsMixin:
         season_header_lay.addWidget(btn_add_season)
         v_lay0.addLayout(season_header_lay)
 
+        # شريط التحكم في الموسم المعروض للتسجيل في الواجهة الرئيسية للموقع
+        web_season_box = QFrame()
+        web_season_box.setStyleSheet("""
+            QFrame {
+                background-color: #f0f9ff;
+                border: 1px solid #bae6fd;
+                border-radius: 10px;
+                padding: 8px 12px;
+            }
+        """)
+        ws_lay = QHBoxLayout(web_season_box)
+        ws_lay.setContentsMargins(6, 4, 6, 4)
+        ws_lay.setSpacing(10)
+
+        lbl_ws = QLabel("🌐 موسم التسجيل في الموقع:")
+        lbl_ws.setStyleSheet("font-weight: bold; color: #0369a1; border: none; background: transparent;")
+        ws_lay.addWidget(lbl_ws)
+
+        self.com_public_reg_season = QComboBox()
+        self.com_public_reg_season.setMinimumWidth(240)
+        ws_lay.addWidget(self.com_public_reg_season)
+
+        lbl_ed = QLabel("أيام التسجيل المبكر:")
+        lbl_ed.setStyleSheet("font-weight: bold; color: #0369a1; border: none; background: transparent;")
+        ws_lay.addWidget(lbl_ed)
+
+        self.ent_early_reg_days = QLineEdit("30")
+        self.ent_early_reg_days.setFixedWidth(58)
+        self.ent_early_reg_days.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.ent_early_reg_days.setToolTip("عدد الأيام قبل بدء الموسم الجديد ليظهر تلقائياً للتسجيل في الموقع (افتراضياً 30 يوماً = شهر)")
+        ws_lay.addWidget(self.ent_early_reg_days)
+
+        btn_save_ws = QPushButton("💾 حفظ")
+        btn_save_ws.setObjectName("PrimaryBtn")
+        btn_save_ws.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 5px 14px; font-size: 12px;")
+        btn_save_ws.clicked.connect(self.save_public_registration_season_settings)
+        ws_lay.addWidget(btn_save_ws)
+        ws_lay.addStretch()
+        v_lay0.addWidget(web_season_box)
+
         self.table_seasons = QTableWidget()
         self.table_seasons.setColumnCount(7)
         self.table_seasons.setHorizontalHeaderLabels(["اسم الموسم", "الرقم", "الحالة", "الموسم الحالي", "عدد الفئات", "تاريخ البدء", "إجراءات"])
@@ -1015,6 +1055,13 @@ class SettingsMixin:
                 season_id = dlg.combo_season.currentData() if hasattr(dlg, 'combo_season') else None
                 if not season_id and cat:
                     season_id = cat.season_id
+                if not season_id and hasattr(self, 'get_active_season_id'):
+                    act_sid = self.get_active_season_id()
+                    if act_sid and act_sid != -1:
+                        season_id = act_sid
+                if not season_id:
+                    curr_s = db_mod.get_current_season(self.db)
+                    season_id = curr_s.id if curr_s else None
                 
                 prefix = dlg.ent_prefix.text().strip()
                 num_start = int(dlg.ent_num_start.text().strip())
@@ -1053,17 +1100,73 @@ class SettingsMixin:
                 self.db.bulk_save_objects(nums_to_add)
                 self.db.commit()
                 
-                self.refresh_cat_list()
-                if hasattr(self, 'refresh_seasons_list'):
-                    self.refresh_seasons_list()
+                if hasattr(self, 'refresh_all_category_views'):
+                    self.refresh_all_category_views()
+                else:
+                    self.refresh_cat_list()
+                    if hasattr(self, 'refresh_seasons_list'):
+                        self.refresh_seasons_list()
                 ModernDialog(self, "نجاح", f"تم إنشاء المجموعة '{name}' بنجاح وتوليد {len(nums_to_add)} رقماً لها.").exec()
             except Exception as e:
                 self.db.rollback()
                 ModernDialog(self, "خطأ", f"حدث خطأ أثناء إنشاء المجموعة: {e}").exec()
 
     # --- SEASONS MANAGEMENT METHODS ---
+    def save_public_registration_season_settings(self):
+        """حفظ إعدادات الموسم المعروض للتسجيل في الواجهة الرئيسية للموقع وعدد أيام التسجيل المبكر."""
+        try:
+            sel_val = self.com_public_reg_season.currentData() if hasattr(self, 'com_public_reg_season') else "auto"
+            days_txt = self.ent_early_reg_days.text().strip() if hasattr(self, 'ent_early_reg_days') else "30"
+            if not days_txt.isdigit() or int(days_txt) < 0 or int(days_txt) > 365:
+                ModernDialog(self, "تنبيه", "يرجى إدخال عدد أيام صحيح بين 0 و 365.").exec()
+                return
+
+            for k, v in (
+                ("public_registration_season_id", str(sel_val or "auto")),
+                ("early_registration_days", str(int(days_txt))),
+            ):
+                row = self.db.query(db_mod.Setting).filter(db_mod.Setting.key == k).first()
+                if row:
+                    row.value = v
+                else:
+                    self.db.add(db_mod.Setting(key=k, value=v))
+            self.db.commit()
+            self.refresh_seasons_list()
+            pub_s, is_early = db_mod.get_public_registration_season(self.db)
+            pub_name = pub_s.name if pub_s else "غير محدد"
+            extra = " (تسجيل مبكر)" if is_early else ""
+            ModernDialog(
+                self,
+                "نجاح",
+                f"تم حفظ إعدادات عرض الموقع بنجاح.\nالموسم الظاهر حالياً للزوار في الموقع: {pub_name}{extra}"
+            ).exec()
+        except Exception as e:
+            self.db.rollback()
+            ModernDialog(self, "خطأ", f"تعذر حفظ الإعدادات: {e}").exec()
+
     def refresh_seasons_list(self):
         seasons = db_mod.get_all_seasons(self.db)
+        pub_season, pub_is_early = db_mod.get_public_registration_season(self.db)
+        pub_season_id = pub_season.id if pub_season else None
+
+        if hasattr(self, 'com_public_reg_season'):
+            override_row = self.db.query(db_mod.Setting).filter(db_mod.Setting.key == "public_registration_season_id").first()
+            days_row = self.db.query(db_mod.Setting).filter(db_mod.Setting.key == "early_registration_days").first()
+            saved_override = str(override_row.value or "auto").strip() if override_row else "auto"
+            saved_days = str(days_row.value or "30").strip() if days_row else "30"
+
+            if hasattr(self, 'ent_early_reg_days'):
+                self.ent_early_reg_days.setText(saved_days if saved_days.isdigit() else "30")
+
+            self.com_public_reg_season.blockSignals(True)
+            self.com_public_reg_season.clear()
+            self.com_public_reg_season.addItem(f"تلقائي (قبل البدء بـ {saved_days} يوماً)", "auto")
+            for s in seasons:
+                self.com_public_reg_season.addItem(f"{s.name} (يدوي)", str(s.id))
+            idx_ov = self.com_public_reg_season.findData(saved_override)
+            self.com_public_reg_season.setCurrentIndex(idx_ov if idx_ov >= 0 else 0)
+            self.com_public_reg_season.blockSignals(False)
+
         if hasattr(self, 'table_seasons'):
             self.table_seasons.setRowCount(len(seasons))
             for i, s in enumerate(seasons):
@@ -1073,9 +1176,17 @@ class SettingsMixin:
                 st_map = {"active": "نشط 🟢", "upcoming": "قريباً 🟡", "completed": "مكتمل 🔵", "archived": "مؤرشف ⚪"}
                 self.table_seasons.setItem(i, 2, QTableWidgetItem(st_map.get(s.status, s.status or "")))
 
-                curr_item = QTableWidgetItem("الموسم الحالي ⭐" if s.is_current else "—")
+                badges = []
+                if s.is_current:
+                    badges.append("الموسم الحالي ⭐")
+                if pub_season_id and s.id == pub_season_id:
+                    badges.append("🌐 بالموقع (مبكر)" if pub_is_early else "🌐 بالموقع")
+                curr_item = QTableWidgetItem(" | ".join(badges) if badges else "—")
                 if s.is_current:
                     curr_item.setForeground(QColor("#059669"))
+                    curr_item.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+                elif pub_season_id and s.id == pub_season_id:
+                    curr_item.setForeground(QColor("#0284c7"))
                     curr_item.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
                 self.table_seasons.setItem(i, 3, curr_item)
 

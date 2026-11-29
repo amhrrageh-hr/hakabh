@@ -1037,6 +1037,16 @@ class SubscribersMixin:
                 inst = int(dlg.ent_inst.text().strip())
                 start_date_q = dlg.dt_start.date()
                 start_date = datetime.datetime(start_date_q.year(), start_date_q.month(), start_date_q.day())
+                season_id = dlg.combo_season.currentData() if hasattr(dlg, 'combo_season') else None
+                if not season_id and cat:
+                    season_id = cat.season_id
+                if not season_id and hasattr(self, 'get_active_season_id'):
+                    act_sid = self.get_active_season_id()
+                    if act_sid and act_sid != -1:
+                        season_id = act_sid
+                if not season_id:
+                    curr_s = db_mod.get_current_season(self.db)
+                    season_id = curr_s.id if curr_s else None
                 
                 prefix = dlg.ent_prefix.text().strip()
                 num_start = int(dlg.ent_num_start.text().strip())
@@ -1058,7 +1068,8 @@ class SubscribersMixin:
                     max_cycles=cycles,
                     max_installments=inst,
                     start_date=start_date,
-                    is_active=True
+                    is_active=True,
+                    season_id=season_id
                 )
                 self.db.add(new_cat)
                 self.db.flush()
@@ -1074,7 +1085,10 @@ class SubscribersMixin:
                 self.db.bulk_save_objects(nums_to_add)
                 self.db.commit()
                 
-                self.load_subscribers()
+                if hasattr(self, 'refresh_all_category_views'):
+                    self.refresh_all_category_views()
+                else:
+                    self.load_subscribers()
                 ModernDialog(self, "نجاح", f"تم إنشاء المجموعة '{name}' بنجاح وتوليد {len(nums_to_add)} رقماً لها.").exec()
             except Exception as e:
                 self.db.rollback()
@@ -1084,25 +1098,39 @@ class SubscribersMixin:
         dlg = AddSubscriberDialog(self, self.db)
         if dlg.exec():
             try:
-                name = dlg.ent_name.text()
+                name = dlg.ent_name.text().strip()
                 phone = dlg.ent_phone.text().strip()
-                cat_name = dlg.cb_cat.currentText()
+                if hasattr(dlg, 'get_selected_category'):
+                    cat_id, cat_name = dlg.get_selected_category()
+                else:
+                    cat_id = dlg.cb_cat.currentData()
+                    cat_name = dlg.cb_cat.currentText()
                 sub_num_text = dlg.cb_num.currentText()
                 sub_num_id = dlg.cb_num.currentData()
 
                 pwd = dlg.ent_pwd.text()
 
-                if not name or not phone or not pwd:
-                    ModernDialog(self, "خطأ", "يرجى إدخال الاسم ورقم الهاتف وكلمة المرور.").exec()
+                if not name or not phone or not pwd or not cat_name:
+                    ModernDialog(self, "خطأ", "يرجى إدخال الاسم ورقم الهاتف وكلمة المرور واختيار الفئة والمجموعة.").exec()
                     return
 
-                # التحقق من عدم اشتراك نفس رقم الهاتف في نفس الفئة مرتين
-                existing_same_cat = self.db.query(db_mod.Subscriber).filter(
-                    db_mod.Subscriber.phone == phone,
-                    db_mod.Subscriber.category == cat_name
-                ).first()
+                cat_obj = self.db.get(db_mod.Category, cat_id) if cat_id else self.db.query(db_mod.Category).filter(db_mod.Category.name == cat_name).first()
+                season_id = cat_obj.season_id if cat_obj else None
+                if not season_id:
+                    curr_s = db_mod.get_current_season(self.db)
+                    season_id = curr_s.id if curr_s else None
+
+                # التحقق الصارم: حساب واحد فقط لكل مشترك في الفئة الأساسية الواحدة مهما تعددت مجموعاتها
+                existing_same_cat = db_mod.find_existing_account_in_same_base_category(
+                    self.db, phone, cat_name, season_id=season_id
+                )
                 if existing_same_cat:
-                    ModernDialog(self, "خطأ", f"رقم الهاتف هذا مسجل مسبقاً في نفس الفئة ({cat_name})، لا يمكن الاشتراك في الفئة مرتين.").exec()
+                    ModernDialog(
+                        self,
+                        "خطأ",
+                        f"رقم الهاتف هذا مسجل مسبقاً في نفس الفئة ({existing_same_cat.category} — رقم #{existing_same_cat.subscriber_number or '-'})،\n"
+                        f"لا يُسمح للمشترك بأكثر من حساب واحد في نفس الفئة مهما تعددت مجموعاتها."
+                    ).exec()
                     return
 
                 # التأكد من صحة رقم المشترك المختار
@@ -1114,13 +1142,6 @@ class SubscribersMixin:
                 if not sub_num_obj or sub_num_obj.is_reserved:
                     ModernDialog(self, "خطأ", "هذا الرقم تم حجزه مؤخراً، يرجى اختيار رقم آخر.").exec()
                     return
-
-                cat_id = dlg.cb_cat.currentData()
-                cat_obj = self.db.get(db_mod.Category, cat_id) if cat_id else self.db.query(db_mod.Category).filter(db_mod.Category.name == cat_name).first()
-                season_id = cat_obj.season_id if cat_obj else None
-                if not season_id:
-                    curr_s = db_mod.get_current_season(self.db)
-                    season_id = curr_s.id if curr_s else None
 
                 # 1. Create Subscriber (don't set selected_number_id until validated)
                 new_sub = db_mod.Subscriber(

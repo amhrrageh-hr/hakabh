@@ -561,6 +561,115 @@ class DrawQualificationWorker(QThread):
     def run(self):
         bg_db = db_mod.SessionLocal()
         try:
+            # --- قرعة المستبعدين: فصل تام عن القرعات الثلاث ---
+            # يدخلها فقط المشتركون ذوو الحالة (excluded) الذين لم يفوزوا مسبقاً في أي سحب
+            if self.draw_name == "قرعة المستبعدين":
+                q_cats_ex = bg_db.query(db_mod.Category)
+                q_subs_ex = bg_db.query(db_mod.Subscriber).filter(db_mod.Subscriber.status == "excluded")
+                q_win_ex = bg_db.query(
+                    db_mod.Winner.subscriber_number,
+                    db_mod.Winner.draw_type,
+                    db_mod.Winner.cycle_number,
+                )
+                if self.season_id and self.season_id != -1:
+                    q_cats_ex = q_cats_ex.filter(db_mod.Category.season_id == self.season_id)
+                    q_subs_ex = q_subs_ex.filter(db_mod.Subscriber.season_id == self.season_id)
+                    q_win_ex = q_win_ex.filter(db_mod.Winner.season_id == self.season_id)
+
+                cats_ex = q_cats_ex.order_by(db_mod.Category.id.asc()).all()
+                excluded_subs = q_subs_ex.all()
+
+                # جميع من فازوا مسبقاً (لا يدخلون قرعة المستبعدين إطلاقاً)
+                prior_winners_map = {}
+                for w_num, w_type, w_cycle in q_win_ex.all():
+                    if not w_num:
+                        continue
+                    lbl = str(w_type or "فوز سابق")
+                    if w_cycle:
+                        lbl = f"{lbl} (د{w_cycle})"
+                    prior_winners_map.setdefault(w_num, []).append(lbl)
+
+                # حساب إجمالي ما دفعه كل مستبعد فعلياً لعرضه في التقرير
+                ex_sub_ids = [s.id for s in excluded_subs]
+                paid_by_sub = {}
+                if ex_sub_ids:
+                    paid_rows = (
+                        bg_db.query(
+                            db_mod.Payment.subscriber_id,
+                            func.coalesce(func.sum(db_mod.Payment.amount), 0.0),
+                        )
+                        .filter(
+                            db_mod.Payment.subscriber_id.in_(ex_sub_ids),
+                            db_mod.Payment.is_paid == True,
+                        )
+                        .group_by(db_mod.Payment.subscriber_id)
+                        .all()
+                    )
+                    paid_by_sub = {sid: float(amt or 0.0) for sid, amt in paid_rows}
+
+                subs_by_cat_ex = {}
+                for s in excluded_subs:
+                    subs_by_cat_ex.setdefault(s.category or "", []).append(s)
+
+                qualified_by_category = {}
+                qualified_ids = []
+                ex_analytics = {}
+                prev_winners_total = 0
+
+                cat_names_ordered = [c.name for c in cats_ex]
+                for extra_c in subs_by_cat_ex.keys():
+                    if extra_c and extra_c not in cat_names_ordered:
+                        cat_names_ordered.append(extra_c)
+
+                for cat_name in cat_names_ordered:
+                    cat_ex_subs = subs_by_cat_ex.get(cat_name, [])
+                    if not cat_ex_subs:
+                        continue
+                    cat_ex_subs.sort(
+                        key=lambda x: (0, int(str(x.subscriber_number).strip()))
+                        if str(x.subscriber_number or "").strip().isdigit()
+                        else (1, str(x.subscriber_number or "").strip())
+                    )
+
+                    q_ids = []
+                    q_entries = []
+                    p_entries = []
+                    for s in cat_ex_subs:
+                        s_num = str(s.subscriber_number or "-")
+                        s_name = s.name or "-"
+                        paid_amt = paid_by_sub.get(s.id, 0.0)
+                        if s.subscriber_number and s.subscriber_number in prior_winners_map:
+                            prev_txt = "، ".join(prior_winners_map[s.subscriber_number])
+                            p_entries.append({
+                                "id": s.id,
+                                "number": s_num,
+                                "name": s_name,
+                                "won_cycle": f"فاز مسبقاً ({prev_txt})",
+                            })
+                            prev_winners_total += 1
+                            continue
+                        q_ids.append(s.id)
+                        q_entries.append({
+                            "id": s.id,
+                            "number": s_num,
+                            "name": s_name,
+                            "paid_amount": paid_amt,
+                        })
+
+                    qualified_by_category[cat_name] = list(q_ids)
+                    qualified_ids.extend(q_ids)
+                    ex_analytics[cat_name] = {
+                        "target_cycle": 0,
+                        "excluded_qualified_ids": q_ids,
+                        "excluded_qualified_entries": q_entries,
+                        "excluded_previous_winners_entries": p_entries,
+                        "excluded_other_entries": [],
+                    }
+
+                self.analytics = ex_analytics
+                self.finished.emit(qualified_by_category, qualified_ids, prev_winners_total)
+                return
+
             analytics = compute_category_draw_analytics(
                 bg_db,
                 selected_cycles=self.category_selected_cycles,
@@ -854,26 +963,31 @@ class DrawMixin:
         self.draw_stats_layout.addWidget(stats_title)
         lay1.addWidget(stats_frame)
 
-        draw_grid = QHBoxLayout(); draw_grid.setSpacing(20)
+        draw_grid = QGridLayout(); draw_grid.setSpacing(18)
         draws = [
             ("القرعة الاسبوعية", "سحب عشوائي من المشتركين الذين أتموا سداد جميع أقساط الدورة الحالية.", "#2e7d32"),
             ("الجائزة التحفيزية", "سحب لتشجيع المشتركين الملتزمين بالسداد.", "#3b82f6"),
-            ("الجائزة الكبرى", "سحب الملتزمين بسداد كامل أقساط الفترة (سماح حتى 3 أقساط مسددة متأخراً فقط، ولا يتكرر الفوز).", "#ef4444")
+            ("الجائزة الكبرى", "سحب الملتزمين بسداد كامل أقساط الفترة (سماح حتى 3 أقساط مسددة متأخراً فقط، ولا يتكرر الفوز).", "#ef4444"),
+            ("قرعة المستبعدين", "سحب خاص ومنفصل للمشتركين المستبعدين الذين لم يفوزوا مسبقاً فقط (لتغطية العجز وتسوية حساب الفائز).", "#d97706"),
         ]
         
-        for name, desc, color in draws:
-            card = QFrame(); card.setObjectName("StatCard"); card.setMinimumHeight(220)
-            v_lay = QVBoxLayout(card); v_lay.setContentsMargins(20, 20, 20, 20); v_lay.setSpacing(15)
+        for idx_d, (name, desc, color) in enumerate(draws):
+            card = QFrame(); card.setObjectName("StatCard"); card.setMinimumHeight(200)
+            v_lay = QVBoxLayout(card); v_lay.setContentsMargins(20, 20, 20, 20); v_lay.setSpacing(14)
             
             t_lbl = QLabel(name); t_lbl.setObjectName("SectionTitle"); t_lbl.setStyleSheet(f"color: {color};"); t_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             d_lbl = QLabel(desc); d_lbl.setWordWrap(True); d_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter); d_lbl.setStyleSheet(f"{lbl_muted} font-size: 13px;")
             
             btn = QPushButton("بدء السحب الآن")
-            btn.setObjectName("PrimaryBtn"); btn.setFixedHeight(45)
+            btn.setObjectName("PrimaryBtn"); btn.setFixedHeight(44)
+            if name == "قرعة المستبعدين":
+                btn.setStyleSheet("background-color: #d97706; color: white; font-weight: bold; border-radius: 8px;")
             btn.clicked.connect(lambda checked, n=name: self.perform_draw(n))
             
             v_lay.addWidget(t_lbl); v_lay.addWidget(d_lbl); v_lay.addStretch(); v_lay.addWidget(btn)
-            draw_grid.addWidget(card)
+            draw_grid.addWidget(card, idx_d // 2, idx_d % 2)
+        draw_grid.setColumnStretch(0, 1)
+        draw_grid.setColumnStretch(1, 1)
         
         lay1.addLayout(draw_grid); lay1.addStretch()
         tab1.setWidget(con1)
@@ -886,7 +1000,7 @@ class DrawMixin:
         filter_layout.setSpacing(12)
         filter_layout.addWidget(QLabel("تصفية حسب الجائزة:"))
         self.combo_draw_filter = QComboBox()
-        self.combo_draw_filter.addItems(["الكل", "القرعة الاسبوعية", "الجائزة التحفيزية", "الجائزة الكبرى"])
+        self.combo_draw_filter.addItems(["الكل", "القرعة الاسبوعية", "الجائزة التحفيزية", "الجائزة الكبرى", "قرعة المستبعدين"])
         self.combo_draw_filter.currentTextChanged.connect(self.load_recent_winners)
         filter_layout.addWidget(self.combo_draw_filter)
         
@@ -2211,6 +2325,25 @@ class DrawMixin:
                 draw_name,
                 self.db,
                 category_reports=analytics_reports,
+            )
+            anim_dlg.exec()
+            self.load_recent_winners()
+            self.refresh_draw_stats()
+            return
+
+        if draw_name == "قرعة المستبعدين":
+            if not qualified_subs:
+                msg_alert = "لا يوجد مشتركون مستبعدون مؤهلون لقرعة المستبعدين حالياً (جميع المستبعدين فازوا مسبقاً أو لا يوجد مستبعدون)."
+                ModernDialog(self, "تنبيه", msg_alert).exec()
+                return
+
+            anim_dlg = DrawAnimationDialog(
+                self,
+                qualified_by_category,
+                "قرعة المستبعدين",
+                self.db,
+                category_reports=analytics_reports,
+                winners_per_category=1,
             )
             anim_dlg.exec()
             self.load_recent_winners()
