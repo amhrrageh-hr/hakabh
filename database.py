@@ -1713,3 +1713,69 @@ def get_all_seasons(db):
     except Exception as e:
         print(f"Error in get_all_seasons: {e}")
         return []
+
+def get_public_registration_season(db):
+    """
+    تحديد الموسم المعروض للتسجيل في الواجهة الرئيسية للموقع.
+    يرجع: (Season | None, is_early_registration: bool)
+    - يدعم التحديد اليدوي من إعدادات المواسم (public_registration_season_id).
+    - في الوضع التلقائي (auto): يعرض الموسم القادم تلقائياً قبل تاريخ بدايته بـ 30 يوماً (أو حسب early_registration_days)
+      بشرط أن يحتوي على فئة نشطة واحدة على الأقل، وإلا يعرض الموسم النشط الحالي بأمان تام.
+    """
+    try:
+        today = datetime.date.today()
+
+        # قراءة إعدادات التسجيل المبكر من جدول settings
+        override_row = db.query(Setting).filter(Setting.key == "public_registration_season_id").first()
+        days_row = db.query(Setting).filter(Setting.key == "early_registration_days").first()
+
+        early_days = 30
+        if days_row and str(days_row.value or "").strip().isdigit():
+            early_days = max(0, int(str(days_row.value).strip()))
+
+        def _has_active_categories(season_id: int) -> bool:
+            return (
+                db.query(Category.id)
+                .filter(Category.season_id == season_id, Category.is_active == True)
+                .first()
+                is not None
+            )
+
+        def _is_early(s_obj) -> bool:
+            if not s_obj or not s_obj.start_date:
+                return False
+            s_d = s_obj.start_date.date() if hasattr(s_obj.start_date, "date") else s_obj.start_date
+            return s_d > today
+
+        # 1. التحديد اليدوي من لوحة الإدارة (إن وجد)
+        override_val = str(override_row.value or "").strip() if override_row else ""
+        if override_val and override_val.lower() != "auto" and override_val.isdigit():
+            manual_s = db.get(Season, int(override_val))
+            if manual_s and _has_active_categories(manual_s.id):
+                return manual_s, _is_early(manual_s)
+
+        # 2. الوضع التلقائي: فحص وجود موسم جديد قادم خلال نافذة التسجيل المبكر (افتراضياً 30 يوماً) وله فئات نشطة
+        cutoff_date = today + datetime.timedelta(days=early_days)
+        curr_s = get_current_season(db)
+        all_seasons = db.query(Season).order_by(Season.season_number.desc(), Season.id.desc()).all()
+
+        for s in all_seasons:
+            st = (s.status or "").strip().lower()
+            if st in ("completed", "archived"):
+                continue
+            if not _has_active_categories(s.id):
+                continue
+            # إذا كان موسماً أحدث من الموسم الحالي وتاريخ بدايته خلال الـ 30 يوماً القادمة (أو بدأ بالفعل)
+            if curr_s and s.id != curr_s.id and (s.season_number or 0) >= (curr_s.season_number or 0):
+                if s.start_date:
+                    s_d = s.start_date.date() if hasattr(s.start_date, "date") else s.start_date
+                    if s_d <= cutoff_date:
+                        return s, (s_d > today)
+
+        # 3. الاحتياطي الآمن: الموسم النشط الحالي
+        if curr_s:
+            return curr_s, _is_early(curr_s)
+        return None, False
+    except Exception as e:
+        print(f"Error in get_public_registration_season: {e}")
+        return get_current_season(db), False

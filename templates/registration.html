@@ -236,9 +236,16 @@
     <section id="content-categories" class="tab-content px-6 py-20 max-w-6xl mx-auto">
         <div class="text-center mb-16">
             {% if current_season %}
-            <div class="inline-flex items-center gap-2 bg-[#d4af37]/15 border border-[#d4af37]/30 text-[#d4af37] px-4 py-1.5 rounded-full text-xs font-bold mb-3">
+            <div class="inline-flex flex-wrap items-center justify-center gap-2 bg-[#d4af37]/15 border border-[#d4af37]/30 text-[#d4af37] px-4 py-1.5 rounded-full text-xs font-bold mb-3">
+                {% if is_early_registration %}
+                <span>🚀 التسجيل المبكر مفتوح — {{ current_season.name }}</span>
+                {% if current_season.start_date %}
+                <span class="opacity-80">(يبدأ بتاريخ {{ current_season.start_date.strftime('%Y-%m-%d') }})</span>
+                {% endif %}
+                {% else %}
                 <span>🏷️</span>
                 <span>{{ current_season.name }}</span>
+                {% endif %}
             </div>
             {% endif %}
             <p class="gold-text text-sm font-bold mb-2">الفئات الرسمية للموسم</p>
@@ -276,6 +283,15 @@
             
             {% if is_open %}
             <div class="text-center mb-10">
+                {% if current_season %}
+                <div class="inline-flex items-center gap-1.5 bg-[#d4af37]/15 border border-[#d4af37]/30 text-[#d4af37] px-3 py-1 rounded-full text-xs font-bold mb-3">
+                    {% if is_early_registration %}
+                    <span>🚀 التسجيل المبكر — {{ current_season.name }}</span>
+                    {% else %}
+                    <span>🏷️ {{ current_season.name }}</span>
+                    {% endif %}
+                </div>
+                {% endif %}
                 <h2 class="text-3xl font-black gold-text mb-2">انضم إلى النخبة</h2>
                 <p class="text-xs greenish-white opacity-60">أكمل خطوات التسجيل لتبدأ رحلة الادخار الأذكى</p>
             </div>

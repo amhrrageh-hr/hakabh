@@ -297,13 +297,13 @@ async def _daily_payments_background_task():
 @app.get("/", response_class=HTMLResponse)
 async def read_registration(request: Request, db: Session = Depends(get_db)):
     is_open = is_registration_open(db)
-    current_season = db_mod.get_current_season(db)
+    public_season, is_early_registration = db_mod.get_public_registration_season(db)
     cat_query = db.query(db_mod.Category).filter(db_mod.Category.is_active == True)
-    if current_season:
-        cat_query = cat_query.filter(db_mod.Category.season_id == current_season.id)
-    categories = cat_query.all()
+    if public_season:
+        cat_query = cat_query.filter(db_mod.Category.season_id == public_season.id)
+    categories = cat_query.order_by(db_mod.Category.id.asc()).all()
     if not categories:
-        categories = db.query(db_mod.Category).filter(db_mod.Category.is_active == True).all()
+        categories = db.query(db_mod.Category).filter(db_mod.Category.is_active == True).order_by(db_mod.Category.id.asc()).all()
 
     # تسجيل زيارة الموقع
     log_site_visit(db, page="/", request=request)
@@ -312,7 +312,8 @@ async def read_registration(request: Request, db: Session = Depends(get_db)):
         "request": request, 
         "is_open": is_open,
         "categories": categories,
-        "current_season": current_season
+        "current_season": public_season,
+        "is_early_registration": is_early_registration,
     })
 
 @app.get("/api/numbers/{cat_id}")
@@ -359,6 +360,12 @@ async def register_subscriber(
     cat_record = db.get(db_mod.Category, category_id)
     if not cat_record or not cat_record.is_active:
         return JSONResponse(status_code=400, content={"message": "الفئة أو المجموعة المحددة غير موجودة أو غير نشطة."})
+
+    # منع التسجيل في أي فئة تتبع موسماً منتهياً أو مؤرشفاً
+    if getattr(cat_record, "season_id", None):
+        season_rec = db.get(db_mod.Season, cat_record.season_id)
+        if season_rec and (season_rec.status or "").strip().lower() in ("completed", "archived"):
+            return JSONResponse(status_code=400, content={"message": f"عذراً، التسجيل مغلق لهذا الموسم ({season_rec.name})."})
 
     # حساب واحد فقط للمشترك في نفس الفئة الأساسية مهما تعددت مجموعاتها ضمن نفس الموسم
     existing = db_mod.find_existing_account_in_same_base_category(
