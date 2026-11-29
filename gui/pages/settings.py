@@ -335,19 +335,122 @@ class SettingsMixin:
         con_backup = QWidget(); lay_backup = QVBoxLayout(con_backup); lay_backup.setContentsMargins(20, 20, 20, 20); lay_backup.setSpacing(25)
         
         f_backup = QFrame(); f_backup.setObjectName("StatCard"); l_backup = QVBoxLayout(f_backup)
-        l_backup.addWidget(QLabel("النسخ الاحتياطي واستعادة البيانات"))
+        l_backup.setSpacing(10)
+        lbl_loc_bk = QLabel("💾 النسخ الاحتياطي المحلي واستعادة البيانات")
+        lbl_loc_bk.setStyleSheet("font-weight: bold; font-size: 15px; color: #1e3a8a;")
+        l_backup.addWidget(lbl_loc_bk)
         
-        btn_backup = QPushButton("إنشاء نسخة احتياطية")
+        loc_btns = QHBoxLayout()
+        btn_backup = QPushButton("إنشاء نسخة احتياطية محلية")
         btn_backup.setObjectName("PrimaryBtn")
         btn_backup.clicked.connect(self.create_backup)
-        l_backup.addWidget(btn_backup)
+        loc_btns.addWidget(btn_backup)
         
-        btn_restore = QPushButton("استعادة نسخة احتياطية")
+        btn_restore = QPushButton("استعادة نسخة احتياطية محلية")
         btn_restore.setObjectName("DangerBtn")
         btn_restore.clicked.connect(self.restore_backup)
-        l_backup.addWidget(btn_restore)
+        loc_btns.addWidget(btn_restore)
+        l_backup.addLayout(loc_btns)
         
         lay_backup.addWidget(f_backup)
+
+        # --- بطاقة النسخ الاحتياطي السحابي إلى Google Drive ---
+        f_gdrive = QFrame(); f_gdrive.setObjectName("StatCard")
+        l_gd = QVBoxLayout(f_gdrive)
+        l_gd.setSpacing(12)
+
+        gd_hdr = QHBoxLayout()
+        lbl_gd_title = QLabel("☁️ النسخ الاحتياطي والاسترجاع عبر Google Drive")
+        lbl_gd_title.setStyleSheet("font-weight: bold; font-size: 15px; color: #0369a1;")
+        gd_hdr.addWidget(lbl_gd_title)
+        gd_hdr.addStretch()
+        self.lbl_gdrive_status = QLabel("⚪ غير مربوط")
+        self.lbl_gdrive_status.setStyleSheet("font-weight: bold; font-size: 12px; color: #64748b; padding: 3px 10px; border-radius: 8px; background: #f1f5f9;")
+        gd_hdr.addWidget(self.lbl_gdrive_status)
+        l_gd.addLayout(gd_hdr)
+
+        self.lbl_gdrive_last_info = QLabel("آخر نسخة سحابية: لم يتم الرفع بعد")
+        self.lbl_gdrive_last_info.setStyleSheet("font-size: 12px; color: #475569;")
+        l_gd.addWidget(self.lbl_gdrive_last_info)
+
+        # البريد الإلكتروني وملف الاعتماد
+        gd_form = QFormLayout()
+        gd_form.setSpacing(10)
+
+        email_row = QHBoxLayout()
+        self.ent_gdrive_email = QLineEdit()
+        self.ent_gdrive_email.setPlaceholderText("مثال: yourname@gmail.com")
+        email_row.addWidget(self.ent_gdrive_email, 1)
+
+        btn_save_gd_email = QPushButton("حفظ البريد")
+        btn_save_gd_email.setObjectName("PrimaryBtn")
+        btn_save_gd_email.clicked.connect(self.save_gdrive_settings)
+        email_row.addWidget(btn_save_gd_email)
+        gd_form.addRow("البريد الإلكتروني (Google Drive):", email_row)
+
+        cred_row = QHBoxLayout()
+        self.lbl_gdrive_cred_status = QLabel("⚠️ ملف credentials.json غير محدد")
+        self.lbl_gdrive_cred_status.setStyleSheet("font-size: 12px; color: #b45309; font-weight: bold;")
+        cred_row.addWidget(self.lbl_gdrive_cred_status, 1)
+
+        btn_pick_cred = QPushButton("📂 اختيار ملف credentials.json")
+        btn_pick_cred.setObjectName("PrimaryBtn")
+        btn_pick_cred.setStyleSheet("background-color: #475569; color: white; font-size: 12px; padding: 5px 12px;")
+        btn_pick_cred.clicked.connect(self.select_gdrive_credentials_file)
+        cred_row.addWidget(btn_pick_cred)
+        gd_form.addRow("ملف اعتماد Google:", cred_row)
+        l_gd.addLayout(gd_form)
+
+        # أزرار الربط والتشغيل التلقائي اليومي
+        gd_conn_row = QHBoxLayout()
+        self.btn_gdrive_connect = QPushButton("🔗 ربط حساب Google Drive")
+        self.btn_gdrive_connect.setObjectName("PrimaryBtn")
+        self.btn_gdrive_connect.setStyleSheet("background-color: #0284c7; color: white; font-weight: bold; padding: 7px 14px;")
+        self.btn_gdrive_connect.clicked.connect(self.connect_gdrive_account)
+        gd_conn_row.addWidget(self.btn_gdrive_connect)
+
+        self.btn_gdrive_disconnect = QPushButton("فصل الحساب")
+        self.btn_gdrive_disconnect.setObjectName("DangerBtn")
+        self.btn_gdrive_disconnect.clicked.connect(self.disconnect_gdrive_account)
+        gd_conn_row.addWidget(self.btn_gdrive_disconnect)
+
+        self.chk_gdrive_auto_daily = QCheckBox("تفعيل النسخ الاحتياطي التلقائي اليومي إلى Google Drive")
+        self.chk_gdrive_auto_daily.setStyleSheet("font-weight: bold; color: #0f766e;")
+        self.chk_gdrive_auto_daily.stateChanged.connect(self.save_gdrive_settings)
+        gd_conn_row.addWidget(self.chk_gdrive_auto_daily)
+        gd_conn_row.addStretch()
+        l_gd.addLayout(gd_conn_row)
+
+        # أزرار الرفع والتحديث
+        gd_act_row = QHBoxLayout()
+        self.btn_gdrive_upload_now = QPushButton("⬆️ رفع نسخة احتياطية إلى Google Drive الآن")
+        self.btn_gdrive_upload_now.setObjectName("PrimaryBtn")
+        self.btn_gdrive_upload_now.setStyleSheet("background-color: #059669; color: white; font-weight: bold; padding: 8px 16px;")
+        self.btn_gdrive_upload_now.clicked.connect(self.upload_backup_to_gdrive_now)
+        gd_act_row.addWidget(self.btn_gdrive_upload_now)
+
+        self.btn_gdrive_refresh = QPushButton("🔄 تحديث قائمة النسخ")
+        self.btn_gdrive_refresh.setObjectName("PrimaryBtn")
+        self.btn_gdrive_refresh.clicked.connect(self.refresh_gdrive_backups_table)
+        gd_act_row.addWidget(self.btn_gdrive_refresh)
+        gd_act_row.addStretch()
+        l_gd.addLayout(gd_act_row)
+
+        # جدول النسخ الاحتياطية على Google Drive
+        self.table_gdrive_backups = QTableWidget()
+        self.table_gdrive_backups.setColumnCount(4)
+        self.table_gdrive_backups.setHorizontalHeaderLabels(["اسم النسخة الاحتياطية", "تاريخ الرفع", "الحجم", "استرجاع"])
+        self.table_gdrive_backups.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.table_gdrive_backups.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.table_gdrive_backups.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.table_gdrive_backups.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        self.table_gdrive_backups.setColumnWidth(3, 130)
+        self.table_gdrive_backups.setMinimumHeight(210)
+        self.table_gdrive_backups.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        l_gd.addWidget(self.table_gdrive_backups)
+
+        lay_backup.addWidget(f_gdrive)
+        self.load_gdrive_ui_state()
         lay_backup.addStretch()
         tab_backup.setWidget(con_backup)
         self.company_settings_tabs.addTab(tab_backup, "النسخ الاحتياطي")
@@ -1516,6 +1619,306 @@ class SettingsMixin:
             QApplication.quit()
         except Exception as e:
             ModernDialog(self, "خطأ", f"حدث خطأ أثناء استعادة النسخة الاحتياطية: {e}").exec()
+
+    # =========================================================================
+    #  النسخ الاحتياطي والاسترجاع السحابي عبر Google Drive
+    # =========================================================================
+    def _run_gdrive_bg(self, fn, on_done, loading_title="Google Drive", loading_msg="جاري الاتصال بـ Google Drive..."):
+        """تشغيل عملية Google Drive في خيط خلفي لمنع تجميد الواجهة."""
+        from PyQt6.QtCore import QThread, pyqtSignal
+
+        class _GDWorker(QThread):
+            done = pyqtSignal(object)
+
+            def __init__(self, target_fn):
+                super().__init__()
+                self._target_fn = target_fn
+
+            def run(self):
+                try:
+                    self.done.emit((True, self._target_fn()))
+                except Exception as exc:
+                    self.done.emit((False, str(exc)))
+
+        if hasattr(self, "show_loading"):
+            self.show_loading(loading_title, loading_msg)
+
+        w = _GDWorker(fn)
+        self._active_gdrive_worker = w
+
+        def _finish(payload):
+            if hasattr(self, "hide_loading"):
+                self.hide_loading()
+            ok_run, result = payload
+            if not ok_run:
+                ModernDialog(self, "خطأ", f"حدث خطأ غير متوقع:\n{result}").exec()
+                return
+            on_done(result)
+
+        w.done.connect(_finish)
+        w.start()
+
+    def load_gdrive_ui_state(self):
+        """تحديث حالة واجهة Google Drive (البريد، ملف الاعتماد، الاتصال، النسخ التلقائي اليومي)."""
+        try:
+            import gdrive_backup as gd
+        except Exception:
+            return
+
+        def _get_s(key, default=""):
+            row = self.db.query(db_mod.Setting).filter(db_mod.Setting.key == key).first()
+            return str(row.value).strip() if (row and row.value is not None) else default
+
+        saved_email = _get_s("gdrive_email", "")
+        saved_auto = _get_s("gdrive_auto_daily_backup", "0") in ("1", "true", "yes")
+        last_info = _get_s("gdrive_last_backup_info", "")
+
+        if hasattr(self, "ent_gdrive_email"):
+            self.ent_gdrive_email.setText(saved_email)
+        if hasattr(self, "chk_gdrive_auto_daily"):
+            self.chk_gdrive_auto_daily.blockSignals(True)
+            self.chk_gdrive_auto_daily.setChecked(saved_auto)
+            self.chk_gdrive_auto_daily.blockSignals(False)
+        if hasattr(self, "lbl_gdrive_last_info"):
+            self.lbl_gdrive_last_info.setText(f"آخر نسخة سحابية: {last_info}" if last_info else "آخر نسخة سحابية: لم يتم الرفع بعد")
+
+        has_cred = gd.has_credentials_file()
+        if hasattr(self, "lbl_gdrive_cred_status"):
+            if has_cred:
+                self.lbl_gdrive_cred_status.setText("✅ ملف credentials.json جاهز ومربوط")
+                self.lbl_gdrive_cred_status.setStyleSheet("font-size: 12px; color: #059669; font-weight: bold;")
+            else:
+                self.lbl_gdrive_cred_status.setText("⚠️ ملف credentials.json غير محدد بعد")
+                self.lbl_gdrive_cred_status.setStyleSheet("font-size: 12px; color: #b45309; font-weight: bold;")
+
+        connected = gd.is_connected()
+        if hasattr(self, "lbl_gdrive_status"):
+            if connected:
+                disp_email = saved_email or "حساب جوجل مرتبط"
+                self.lbl_gdrive_status.setText(f"🟢 متصل: {disp_email}")
+                self.lbl_gdrive_status.setStyleSheet("font-weight: bold; font-size: 12px; color: #065f46; padding: 3px 10px; border-radius: 8px; background: #d1fae5;")
+            else:
+                self.lbl_gdrive_status.setText("⚪ غير مربوط")
+                self.lbl_gdrive_status.setStyleSheet("font-weight: bold; font-size: 12px; color: #64748b; padding: 3px 10px; border-radius: 8px; background: #f1f5f9;")
+
+        if hasattr(self, "btn_gdrive_disconnect"):
+            self.btn_gdrive_disconnect.setEnabled(connected)
+        if hasattr(self, "btn_gdrive_upload_now"):
+            self.btn_gdrive_upload_now.setEnabled(connected)
+        if hasattr(self, "btn_gdrive_refresh"):
+            self.btn_gdrive_refresh.setEnabled(connected)
+
+    def save_gdrive_settings(self):
+        """حفظ البريد الإلكتروني وإعداد النسخ التلقائي اليومي في جدول settings."""
+        try:
+            email_val = self.ent_gdrive_email.text().strip() if hasattr(self, "ent_gdrive_email") else ""
+            auto_val = "1" if (hasattr(self, "chk_gdrive_auto_daily") and self.chk_gdrive_auto_daily.isChecked()) else "0"
+            for k, v in (
+                ("gdrive_email", email_val),
+                ("gdrive_auto_daily_backup", auto_val),
+            ):
+                row = self.db.query(db_mod.Setting).filter(db_mod.Setting.key == k).first()
+                if row:
+                    row.value = v
+                else:
+                    self.db.add(db_mod.Setting(key=k, value=v))
+            self.db.commit()
+            self.load_gdrive_ui_state()
+        except Exception as e:
+            self.db.rollback()
+            ModernDialog(self, "خطأ", f"تعذر حفظ إعدادات Google Drive: {e}").exec()
+
+    def select_gdrive_credentials_file(self):
+        """اختيار ملف credentials.json من الجهاز ونسخه لمجلد التطبيق."""
+        import gdrive_backup as gd
+        path, _ = QFileDialog.getOpenFileName(self, "اختر ملف credentials.json من Google Cloud", "", "JSON Files (*.json)")
+        if not path:
+            return
+        ok, msg = gd.import_credentials_file(path)
+        if ok:
+            self.load_gdrive_ui_state()
+            ModernDialog(self, "نجاح", "تم اعتماد ملف credentials.json بنجاح.\nيمكنك الآن الضغط على «ربط حساب Google Drive».").exec()
+        else:
+            ModernDialog(self, "خطأ", msg).exec()
+
+    def connect_gdrive_account(self):
+        """ربط حساب Google Drive عبر المتصفح (OAuth 2.0)."""
+        import gdrive_backup as gd
+        self.save_gdrive_settings()
+        expected_email = self.ent_gdrive_email.text().strip() if hasattr(self, "ent_gdrive_email") else ""
+
+        def _after_connect(res):
+            ok, msg, actual_email = res
+            if ok:
+                if actual_email and hasattr(self, "ent_gdrive_email"):
+                    self.ent_gdrive_email.setText(actual_email)
+                    self.save_gdrive_settings()
+                self.load_gdrive_ui_state()
+                ModernDialog(self, "نجاح", msg).exec()
+                self.refresh_gdrive_backups_table()
+            else:
+                ModernDialog(self, "تنبيه", msg).exec()
+
+        self._run_gdrive_bg(
+            lambda: gd.connect_google_drive(expected_email=expected_email),
+            _after_connect,
+            loading_title="ربط Google Drive",
+            loading_msg="يرجى إتمام تسجيل الدخول والموافقة في نافذة المتصفح التي ستفتح الآن...",
+        )
+
+    def disconnect_gdrive_account(self):
+        import gdrive_backup as gd
+        if not ModernDialog(self, "تأكيد", "هل أنت متأكد من فصل حساب Google Drive؟", is_confirm=True).exec():
+            return
+        ok, msg = gd.disconnect_google_drive()
+        self.load_gdrive_ui_state()
+        if hasattr(self, "table_gdrive_backups"):
+            self.table_gdrive_backups.setRowCount(0)
+        ModernDialog(self, "نجاح" if ok else "خطأ", msg).exec()
+
+    def upload_backup_to_gdrive_now(self):
+        """رفع نسخة احتياطية فورية ومضغوطة إلى Google Drive."""
+        import gdrive_backup as gd
+        db_path = db_mod.get_local_db_path()
+
+        def _after_upload(res):
+            ok, msg, meta = res
+            if ok:
+                fname = (meta or {}).get("name", "backup.zip")
+                gd.mark_daily_backup_done(self.db, fname)
+                self.load_gdrive_ui_state()
+                ModernDialog(self, "نجاح", msg).exec()
+                self.refresh_gdrive_backups_table()
+            else:
+                ModernDialog(self, "خطأ", msg).exec()
+
+        self._run_gdrive_bg(
+            lambda: gd.upload_backup_to_drive(db_path, keep_last=30),
+            _after_upload,
+            loading_title="رفع نسخة احتياطية",
+            loading_msg="جاري تجهيز وضغط قاعدة البيانات ورفعها إلى Google Drive...",
+        )
+
+    def refresh_gdrive_backups_table(self):
+        """تحديث جدول النسخ الاحتياطية المحفوظة في Google Drive."""
+        import gdrive_backup as gd
+
+        def _after_list(res):
+            ok, msg, files = res
+            if not ok:
+                ModernDialog(self, "تنبيه", msg).exec()
+                return
+            if not hasattr(self, "table_gdrive_backups"):
+                return
+            self.table_gdrive_backups.setRowCount(len(files))
+            for i, f in enumerate(files):
+                fid = f.get("id", "")
+                fname = f.get("name", "-")
+                ctime = str(f.get("createdTime", "-")).replace("T", " ").replace("Z", "")[:19]
+                try:
+                    sz_mb = float(f.get("size", 0)) / (1024 * 1024)
+                    sz_txt = f"{sz_mb:.2f} MB"
+                except Exception:
+                    sz_txt = "-"
+                self.table_gdrive_backups.setItem(i, 0, QTableWidgetItem(fname))
+                self.table_gdrive_backups.setItem(i, 1, QTableWidgetItem(ctime))
+                self.table_gdrive_backups.setItem(i, 2, QTableWidgetItem(sz_txt))
+
+                btn_res = QPushButton("⬇️ استرجاع")
+                btn_res.setObjectName("DangerBtn")
+                btn_res.setStyleSheet("font-size: 11px; padding: 4px 10px;")
+                btn_res.clicked.connect(lambda checked, _id=fid, _n=fname: self.restore_from_gdrive(_id, _n))
+                self.table_gdrive_backups.setCellWidget(i, 3, btn_res)
+
+        self._run_gdrive_bg(
+            lambda: gd.list_drive_backups(limit=50),
+            _after_list,
+            loading_title="تحديث القائمة",
+            loading_msg="جاري جلب قائمة النسخ الاحتياطية من Google Drive...",
+        )
+
+    def restore_from_gdrive(self, file_id: str, file_name: str):
+        """تنزيل وفحص واسترجاع نسخة احتياطية من Google Drive بأمان كامل."""
+        import gdrive_backup as gd
+        if not ModernDialog(
+            self,
+            "تأكيد الاسترجاع من Google Drive",
+            f"هل أنت متأكد من استرجاع النسخة:\n({file_name})؟\n\n"
+            f"سيتم فحص سلامة النسخة وأخذ نسخة أمان تلقائية من بياناتك الحالية قبل الاستبدال، ثم إعادة تشغيل التطبيق.",
+            is_confirm=True,
+        ).exec():
+            return
+
+        def _after_download(res):
+            ok, msg, verified_db_path, tmp_dir = res
+            if not ok:
+                ModernDialog(self, "خطأ", msg).exec()
+                return
+            try:
+                import sqlite3 as _sqlite3
+                import subprocess as _subprocess
+                import sys as _sys
+
+                target_db = db_mod.get_local_db_path()
+                # 1. نسخة أمان تلقائية قبل الاستبدال
+                if os.path.exists(target_db):
+                    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+                    safety_copy = f"{target_db}.before_restore_{ts}.db"
+                    try:
+                        s_c = _sqlite3.connect(target_db, timeout=10.0)
+                        d_c = _sqlite3.connect(safety_copy, timeout=10.0)
+                        with s_c:
+                            s_c.backup(d_c)
+                        d_c.close()
+                        s_c.close()
+                    except Exception:
+                        pass
+
+                # 2. إغلاق اتصال قاعدة البيانات الحالية وحذف WAL/SHM
+                try:
+                    self.db.close()
+                    db_mod.engine.dispose()
+                except Exception:
+                    pass
+                for suffix in ("-wal", "-shm"):
+                    p = target_db + suffix
+                    if os.path.exists(p):
+                        try:
+                            os.remove(p)
+                        except OSError:
+                            pass
+
+                # 3. استعادة النسخة عبر sqlite3.backup
+                src = _sqlite3.connect(verified_db_path, timeout=15.0)
+                dst = _sqlite3.connect(target_db, timeout=15.0)
+                with dst:
+                    src.backup(dst)
+                dst.close()
+                src.close()
+
+                ModernDialog(
+                    self,
+                    "نجاح الاسترجاع",
+                    f"تم استرجاع النسخة ({file_name}) بنجاح بعد فحص سلامتها.\nسيتم إعادة تشغيل التطبيق الآن تلقائياً.",
+                ).exec()
+
+                if getattr(_sys, "frozen", False):
+                    _subprocess.Popen([_sys.executable] + _sys.argv[1:])
+                else:
+                    _subprocess.Popen([_sys.executable] + _sys.argv)
+                QApplication.quit()
+            except Exception as e:
+                ModernDialog(self, "خطأ", f"حدث خطأ أثناء استبدال قاعدة البيانات:\n{e}").exec()
+            finally:
+                if tmp_dir:
+                    shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        self._run_gdrive_bg(
+            lambda: gd.download_and_verify_backup(file_id, file_name),
+            _after_download,
+            loading_title="استرجاع من Google Drive",
+            loading_msg=f"جاري تنزيل وفحص سلامة النسخة ({file_name})...",
+        )
 
     def on_db_mode_changed(self, index):
         is_remote = (index == 1)

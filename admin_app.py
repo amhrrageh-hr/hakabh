@@ -128,6 +128,12 @@ class AdminApp(QMainWindow, DashboardMixin, SubscribersMixin, SettingsMixin, Cap
         self.sync_timer.start(3600000)
         QTimer.singleShot(2000, self.sync_unpaid_installments)
 
+        # النسخ الاحتياطي التلقائي اليومي إلى Google Drive (صامت في الخلفية بعد التشغيل)
+        self._gdrive_daily_timer = QTimer(self)
+        self._gdrive_daily_timer.timeout.connect(self.check_and_run_auto_gdrive_backup)
+        self._gdrive_daily_timer.start(3600000)  # يفحص كل ساعة، ويرفع مرة واحدة يومياً فقط
+        QTimer.singleShot(15000, self.check_and_run_auto_gdrive_backup)
+
         # تشغيل مراقب المزامنة الفورية في الخلفية (Local-First + Instant Cloud Sync كل 4 ثوانٍ)
         self._last_known_online_state = db_mod.is_online_mode()
         db_mod.start_connectivity_monitor(
@@ -146,6 +152,40 @@ class AdminApp(QMainWindow, DashboardMixin, SubscribersMixin, SettingsMixin, Cap
             self.tray_icon.show()
         except Exception:
             self.tray_icon = None
+
+    def check_and_run_auto_gdrive_backup(self):
+        """تشغيل النسخ الاحتياطي التلقائي اليومي إلى Google Drive بصمت في الخلفية مرة واحدة يومياً."""
+        try:
+            import gdrive_backup as gd
+            if not gd.should_run_daily_backup(self.db):
+                return
+            if getattr(self, "_gdrive_auto_running", False):
+                return
+            self._gdrive_auto_running = True
+            db_path = db_mod.get_local_db_path()
+
+            def _bg_daily():
+                try:
+                    ok, msg, meta = gd.upload_backup_to_drive(db_path, keep_last=30)
+                    if ok:
+                        bg_db = db_mod.SessionLocal()
+                        try:
+                            gd.mark_daily_backup_done(bg_db, (meta or {}).get("name", "daily_backup.zip"))
+                        finally:
+                            bg_db.close()
+                        print(f"[GDrive-AutoBackup] ✅ {msg}")
+                        if hasattr(self, "load_gdrive_ui_state"):
+                            QTimer.singleShot(0, self.load_gdrive_ui_state)
+                    else:
+                        print(f"[GDrive-AutoBackup] ⚠️ {msg}")
+                except Exception as exc:
+                    print(f"[GDrive-AutoBackup] Error: {exc}")
+                finally:
+                    self._gdrive_auto_running = False
+
+            threading.Thread(target=_bg_daily, daemon=True, name="GDrive-AutoDailyBackup").start()
+        except Exception as e:
+            print(f"[GDrive-AutoBackup] Init warning: {e}")
 
     def _on_db_mode_changed(self, is_online: bool):
         """يُستدعى من الخيط الخلفي عند تغيير وضع الاتصال أو اكتمال المزامنة"""

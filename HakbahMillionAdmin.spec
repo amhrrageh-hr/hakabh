@@ -60,6 +60,15 @@ a = Analysis(
         'psycopg2',
         'psycopg2.binary',
         'dotenv',
+        # النسخ الاحتياطي السحابي عبر Google Drive
+        'gdrive_backup',
+        'googleapiclient',
+        'googleapiclient.discovery',
+        'googleapiclient.http',
+        'google_auth_oauthlib',
+        'google_auth_oauthlib.flow',
+        'google.oauth2.credentials',
+        'google.auth.transport.requests',
         # واجهة المستخدم
         'PyQt6',
         'PyQt6.QtWidgets',
