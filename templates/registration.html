@@ -350,12 +350,12 @@
                     </div>
 
                     <div class="bg-black/20 p-4 rounded-2xl border border-white/5 space-y-3">
-                        <div class="flex items-center justify-between">
+                        <div class="flex items-center justify-between gap-2">
                             <div class="flex items-center gap-3">
-                                <input type="checkbox" id="terms_check" class="w-5 h-5 accent-[#d4af37]">
-                                <label for="terms_check" class="text-xs greenish-white cursor-pointer select-none">أوافق على شروط الانضمام</label>
+                                <input type="checkbox" id="terms_check" onclick="onTermsCheckboxClick(event)" class="w-5 h-5 accent-[#d4af37] cursor-pointer">
+                                <label for="terms_check" class="text-xs greenish-white cursor-pointer select-none">أوافق على نظام الاشتراك والشروط والأحكام</label>
                             </div>
-                            <button type="button" onclick="showTerms()" class="text-[10px] gold-text underline hover:text-white transition-colors">عرض الشروط</button>
+                            <button type="button" onclick="showTerms()" class="text-xs gold-text underline hover:text-white transition-colors font-bold whitespace-nowrap">عرض الشروط</button>
                         </div>
                     </div>
 
@@ -536,8 +536,54 @@
             }
         }
         function closeRegistration() { document.getElementById('registration-section').classList.add('hidden'); }
-        function showTerms() { document.getElementById('terms-modal').classList.remove('hidden'); }
+        let termsReadCompleted = false;
+        function onTermsCheckboxClick(e) {
+            if (!termsReadCompleted) {
+                e.preventDefault();
+                showTerms();
+            }
+        }
+        function showTerms() {
+            const modal = document.getElementById('terms-modal');
+            modal.classList.remove('hidden');
+            const body = document.getElementById('terms-scroll-body');
+            if (body) {
+                if (!termsReadCompleted) {
+                    body.scrollTop = 0;
+                    _updateTermsAcceptButtonState(false);
+                } else {
+                    _updateTermsAcceptButtonState(true);
+                }
+            }
+        }
         function hideTerms() { document.getElementById('terms-modal').classList.add('hidden'); }
+        function _updateTermsAcceptButtonState(enabled) {
+            const btn = document.getElementById('btn-accept-terms');
+            const hint = document.getElementById('terms-scroll-hint');
+            if (!btn) return;
+            btn.disabled = !enabled;
+            if (enabled) {
+                btn.classList.remove('opacity-40', 'cursor-not-allowed');
+                if (hint) hint.classList.add('hidden');
+            } else {
+                btn.classList.add('opacity-40', 'cursor-not-allowed');
+                if (hint) hint.classList.remove('hidden');
+            }
+        }
+        function onTermsScroll() {
+            const body = document.getElementById('terms-scroll-body');
+            if (!body) return;
+            if (body.scrollTop + body.clientHeight >= body.scrollHeight - 24) {
+                termsReadCompleted = true;
+                _updateTermsAcceptButtonState(true);
+            }
+        }
+        function acceptTermsAndClose() {
+            if (!termsReadCompleted) return;
+            const chk = document.getElementById('terms_check');
+            if (chk) chk.checked = true;
+            hideTerms();
+        }
         document.getElementById('regForm')?.addEventListener('submit', async (e) => {
             e.preventDefault();
             const submitBtn = document.getElementById('submit-btn');
@@ -659,38 +705,270 @@
         // Initialize view
         showTab('home');
     </script>
-    <!-- نافذة الشروط -->
-    <div id="terms-modal" class="hidden fixed inset-0 z-[110] bg-black/95 backdrop-blur-xl flex items-center justify-center p-6">
-        <div class="glass-panel border border-white/5 p-10 rounded-[2.5rem] max-w-lg w-full relative shadow-2xl">
-            <button onclick="hideTerms()" class="absolute top-6 left-6 text-white/30 hover:text-white transition-colors text-2xl">&times;</button>
-            <div class="text-center mb-8">
-                <h3 class="gold-text font-black text-2xl mb-2">ميثاق الانضمام</h3>
-                <p class="text-[10px] greenish-white opacity-40 uppercase tracking-widest">قواعد العضوية في هكبة المليون</p>
+    <!-- نافذة الشروط والأحكام -->
+    <div id="terms-modal" class="hidden fixed inset-0 z-[110] bg-black/95 backdrop-blur-xl flex items-center justify-center p-3 sm:p-6">
+        <div class="glass-panel border border-[#d4af37]/30 p-5 sm:p-8 rounded-[2rem] max-w-2xl w-full max-h-[92vh] flex flex-col relative shadow-2xl">
+            <button onclick="hideTerms()" class="absolute top-5 left-5 text-white/40 hover:text-white transition-colors text-2xl leading-none">&times;</button>
+
+            <div class="text-center mb-4 shrink-0">
+                <h3 class="gold-text font-black text-xl sm:text-2xl mb-1">هكبة المليون الأسبوعية</h3>
+                <p class="text-sm text-white font-bold mb-1">نظام الاشتراك والشروط والأحكام</p>
+                <p class="text-xs text-[#d4af37]/90 font-medium">شعارنا: طريقك نحو الإدخار الأمثل</p>
             </div>
-            
-            <div class="text-xs greenish-white space-y-4 max-h-[350px] overflow-y-auto custom-scrollbar leading-relaxed px-2">
-                <div class="p-4 bg-white/5 rounded-2xl border border-white/5">
-                    <p class="gold-text font-bold mb-1">1. الالتزام المالي</p>
-                    <p class="opacity-70">يجب الالتزام بالسداد اليومي أو الأسبوعي حسب الفئة المختارة لضمان استمرارية العضوية.</p>
+
+            <div id="terms-scroll-body" onscroll="onTermsScroll()" class="text-xs sm:text-[13px] greenish-white space-y-3.5 overflow-y-auto custom-scrollbar leading-relaxed px-2 py-1 flex-1">
+                <!-- مقدمة -->
+                <div class="p-4 bg-white/5 rounded-2xl border border-white/10">
+                    <p class="text-white font-bold mb-1">عزيزي المشترك،</p>
+                    <p class="opacity-90">مرحبًا بك في هكبة المليون الأسبوعية. قبل إتمام تسجيلك، يرجى قراءة هذه الشروط بعناية؛ فاشتراكك يعني اطلاعك على نظام الهكبة وقبولك الالتزام بأحكامه المالية والتنظيمية.</p>
                 </div>
+
+                <!-- المادة الأولى -->
                 <div class="p-4 bg-white/5 rounded-2xl border border-white/5">
-                    <p class="gold-text font-bold mb-1">2. أهلية الجوائز</p>
-                    <p class="opacity-70">أي تأخير في السداد يؤثر مباشرة على أهليتك للدخول في السحوبات والجوائز التحفيزية.</p>
+                    <p class="gold-text font-bold text-sm mb-2">المادة الأولى: التعريف بطبيعة الهكبة</p>
+                    <p class="opacity-90">هكبة المليون الأسبوعية نظام ادخاري تعاوني منظم، يقوم على اشتراك مجموعة من المساهمين في مساهمات يومية ثابتة، وتجميعها أسبوعيًا، وتحديد صاحب الدور وفق نظام القرعة المعتمد، بالإضافة إلى القرعات التحفيزية والجوائز الكبرى.</p>
                 </div>
-                <div class="p-4 bg-white/5 rounded-2xl border border-white/5">
-                    <p class="gold-text font-bold mb-1">3. الهوية الرقمية</p>
-                    <p class="opacity-70">رقم العضوية (1-49) ثابت ولا يمكن استبداله أو التنازل عنه خلال الدورة المالية.</p>
+
+                <!-- المادة الثانية -->
+                <div class="p-4 bg-white/5 rounded-2xl border border-white/5 space-y-2.5">
+                    <p class="gold-text font-bold text-sm">المادة الثانية: الفئات وقيمة الاشتراك</p>
+                    <p class="opacity-90">يحق للمشترك اختيار الفئة المناسبة له من الفئات التالية:</p>
+                    <div class="overflow-hidden rounded-xl border border-white/10">
+                        <table class="w-full text-right border-collapse">
+                            <thead>
+                                <tr class="bg-[#d4af37]/20 text-[#d4af37]">
+                                    <th class="py-2 px-3 font-bold">الفئة</th>
+                                    <th class="py-2 px-3 font-bold">المساهمة اليومية</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-white/10 bg-black/20 text-white">
+                                <tr><td class="py-2 px-3">العادية</td><td class="py-2 px-3 font-bold gold-text">500 ريال</td></tr>
+                                <tr><td class="py-2 px-3">البرونزية</td><td class="py-2 px-3 font-bold gold-text">1,000 ريال</td></tr>
+                                <tr><td class="py-2 px-3">الفضية</td><td class="py-2 px-3 font-bold gold-text">2,000 ريال</td></tr>
+                                <tr><td class="py-2 px-3">الذهبية</td><td class="py-2 px-3 font-bold gold-text">3,000 ريال</td></tr>
+                                <tr><td class="py-2 px-3">الماسية</td><td class="py-2 px-3 font-bold gold-text">5,000 ريال</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <ul class="list-disc pr-5 space-y-1 opacity-90">
+                        <li>يلتزم المشترك بالمساهمة اليومية المحددة لفئته.</li>
+                        <li>يمكن الاشتراك بأكثر من فئة، ويُعامل كل اشتراك بصورة مستقلة.</li>
+                        <li>لا يسمح بالانتقال من فئة إلى أخرى أثناء الموسم.</li>
+                    </ul>
                 </div>
+
+                <!-- المادة الثالثة -->
                 <div class="p-4 bg-white/5 rounded-2xl border border-white/5">
-                    <p class="gold-text font-bold mb-1">4. الشفافية والعدالة</p>
-                    <p class="opacity-70">نظام القرعة آلي بالكامل ويخضع لمعايير صارمة تكافئ الملتزمين وتنبّه المتأخرين.</p>
+                    <p class="gold-text font-bold text-sm mb-2">المادة الثالثة: مدة الموسم ونظام المجموعات</p>
+                    <ul class="list-disc pr-5 space-y-1 opacity-90">
+                        <li>يتكون الموسم من 49 أسبوعًا.</li>
+                        <li>تضم كل مجموعة 49 مشتركًا كحد أقصى.</li>
+                        <li>تبدأ الدورة الأسبوعية يوم السبت وتنتهي يوم الجمعة.</li>
+                        <li>تُجرى القرعة الأساسية أسبوعيًا يوم الجمعة.</li>
+                        <li>لكل مشترك رقم اشتراك خاص، ويُستخدم الرقم في إجراءات القرعة حفاظًا على الخصوصية.</li>
+                        <li>لكل مجموعة حساباتها المالية المستقلة، ولا يجوز خلط أموالها أو حقوقها مع مجموعة أخرى.</li>
+                    </ul>
                 </div>
+
+                <!-- المادة الرابعة -->
                 <div class="p-4 bg-white/5 rounded-2xl border border-white/5">
-                    <p class="gold-text font-bold mb-1">5. الموافقة التنظيمية</p>
-                    <p class="opacity-70">الانضمام للمنصة يعني الموافقة الكاملة على نظامها التشغيلي وقواعدها المنصوص عليها.</p>
+                    <p class="gold-text font-bold text-sm mb-2">المادة الرابعة: نظام القرعة الأساسية واستلام الدور</p>
+                    <ul class="list-disc pr-5 space-y-1 opacity-90">
+                        <li>يُحدد صاحب الدور أسبوعيًا وفق نظام القرعة المعتمد.</li>
+                        <li>يشترط لدخول القرعة استكمال مساهمة الأسبوع المستحقة.</li>
+                        <li>يُستحق للفائز مبلغ القرعة الخاص بمجموعته وفق النظام المالي المعتمد.</li>
+                        <li>يُخصم مخصص التشغيل المقرر مرة واحدة فقط من مستحقات المشترك عند استلام دوره.</li>
+                        <li>يظهر في حساب المشترك مبلغ القرعة، ومخصص التشغيل المخصوم، وصافي المبلغ المستحق.</li>
+                        <li>فوز المشترك بالدور لا يعفيه من مواصلة السداد حتى نهاية الموسم.</li>
+                        <li>لا يحق للفائز بالدور الأساسي الفوز بدور أساسي آخر خلال الموسم.</li>
+                    </ul>
+                </div>
+
+                <!-- المادة الخامسة -->
+                <div class="p-4 bg-white/5 rounded-2xl border border-white/5">
+                    <p class="gold-text font-bold text-sm mb-2">المادة الخامسة: القرعات التحفيزية والجوائز الكبرى</p>
+                    <ul class="list-disc pr-5 space-y-1 opacity-90">
+                        <li>تُجرى قرعات تحفيزية أسبوعية لتشجيع الالتزام بالسداد.</li>
+                        <li>قيمة الجائزة التحفيزية الأسبوعية مرتبطة بالفئة المشترك فيها.</li>
+                        <li>تُجرى الجوائز الكبرى في الأسابيع 10 و20 و30 و40 و49.</li>
+                        <li>تتضمن كل محطة كبرى خمسة فائزين، وتُوزع جائزتها وفق النظام المعتمد.</li>
+                        <li>يُشترط استيفاء شروط الأهلية والدخول في القرعات وفق اللائحة.</li>
+                        <li>يمكن للفائز بالدور الأساسي الاستمرار في دخول القرعات التحفيزية متى استوفى شروطها.</li>
+                        <li>الفائز بالجائزة الكبرى لا يدخل في سحوبات الجوائز الكبرى اللاحقة خلال الموسم.</li>
+                        <li>تموّل الجوائز من مخصص التشغيل، ولا تُخصم مرة أخرى من أموال القرعة الأساسية.</li>
+                    </ul>
+                </div>
+
+                <!-- المادة السادسة -->
+                <div class="p-4 bg-white/5 rounded-2xl border border-white/5 space-y-2.5">
+                    <p class="gold-text font-bold text-sm">المادة السادسة: مخصص التشغيل</p>
+                    <p class="opacity-90">مخصص التشغيل هو مبلغ محدد لكل فئة عن الموسم كاملًا:</p>
+                    <div class="overflow-hidden rounded-xl border border-white/10">
+                        <table class="w-full text-right border-collapse">
+                            <thead>
+                                <tr class="bg-[#d4af37]/20 text-[#d4af37]">
+                                    <th class="py-2 px-3 font-bold">الفئة</th>
+                                    <th class="py-2 px-3 font-bold">مخصص التشغيل</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-white/10 bg-black/20 text-white">
+                                <tr><td class="py-2 px-3">العادية</td><td class="py-2 px-3 font-bold gold-text">6,500 ريال</td></tr>
+                                <tr><td class="py-2 px-3">البرونزية</td><td class="py-2 px-3 font-bold gold-text">10,000 ريال</td></tr>
+                                <tr><td class="py-2 px-3">الفضية</td><td class="py-2 px-3 font-bold gold-text">20,000 ريال</td></tr>
+                                <tr><td class="py-2 px-3">الذهبية</td><td class="py-2 px-3 font-bold gold-text">29,000 ريال</td></tr>
+                                <tr><td class="py-2 px-3">الماسية</td><td class="py-2 px-3 font-bold gold-text">40,000 ريال</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <ul class="list-disc pr-5 space-y-1 opacity-90">
+                        <li>يُخصم مخصص التشغيل من المشترك مرة واحدة عند استلام دوره.</li>
+                        <li>لا يتكرر الخصم عند استلام أي مستحق آخر.</li>
+                        <li>تُموّل منه الجوائز والمصروفات التشغيلية المعتمدة.</li>
+                        <li>تُوثّق الخصومات والجوائز والمصروفات في السجلات المالية.</li>
+                        <li>تُسوّى المبالغ المتبقية بعد الوفاء بالحقوق والالتزامات، وفق النظام المالي المعتمد.</li>
+                    </ul>
+                </div>
+
+                <!-- المادة السابعة -->
+                <div class="p-4 bg-white/5 rounded-2xl border border-white/5">
+                    <p class="gold-text font-bold text-sm mb-2">المادة السابعة: الالتزام بالسداد والتأخر</p>
+                    <ul class="list-disc pr-5 space-y-1 opacity-90">
+                        <li>يلتزم المشترك بسداد مساهمته اليومية في موعدها.</li>
+                        <li>يمكن للمشترك السداد مقدمًا عن عدة أيام أو أسابيع.</li>
+                        <li>يُحتسب المبلغ المدفوع مقدمًا للأسابيع التي يغطيها، ولا يُعد المشترك متأخرًا خلالها.</li>
+                        <li>لا يجوز للمشترك اعتبار عدم السداد المتكرر أمرًا عاديًا أو تأجيل التزاماته دون موافقة الإدارة.</li>
+                        <li>تُرسل التذكيرات والتنبيهات وفق الجدول المعتمد في النظام.</li>
+                    </ul>
+                </div>
+
+                <!-- المادة الثامنة (بارزة لأهميتها) -->
+                <div class="p-4 bg-amber-950/35 rounded-2xl border border-amber-400/40 space-y-2.5">
+                    <p class="text-amber-300 font-extrabold text-sm">⚠️ المادة الثامنة: سياسة الاستبعاد</p>
+                    <p class="text-amber-200 font-bold">هذه من أهم مواد النظام، ويجب على كل مشترك فهمها قبل التسجيل.</p>
+                    <p class="opacity-95">يُستبعد المشترك إذا تأخر عن سداد مساهماته مدة أسبوع كامل، وفق إجراءات الاستبعاد المعتمدة. وتُعامل حالته بحسب وضعه في المجموعة:</p>
+
+                    <div class="bg-black/25 p-3 rounded-xl space-y-1">
+                        <p class="gold-text font-bold">أولًا: إذا كان قد استلم دوره سابقًا:</p>
+                        <ul class="list-disc pr-5 space-y-1 opacity-90">
+                            <li>يلتزم بتسوية المبلغ المتبقي عليه حتى نهاية الموسم كاملًا وفق النظام المعتمد.</li>
+                            <li>لا يعفيه استلام الدور من الالتزامات المالية المتبقية.</li>
+                            <li>تُتخذ إجراءات المطالبة والتسوية وفق العقد واللائحة والقوانين النافذة.</li>
+                        </ul>
+                    </div>
+
+                    <div class="bg-black/25 p-3 rounded-xl space-y-1">
+                        <p class="gold-text font-bold">ثانيًا: إذا لم يكن قد استلم دوره:</p>
+                        <ul class="list-disc pr-5 space-y-1 opacity-90">
+                            <li>يُجمّد حسابه حتى نهاية الموسم.</li>
+                            <li>يُبحث عن مشترك بديل يحل محل الرقم المستبعد.</li>
+                            <li>يلتزم البديل بتغطية المبالغ التي سبق دفعها عن المقعد، سواء دفعة واحدة أو تدريجيًا حتى استكمالها.</li>
+                            <li>لا يدخل البديل القرعات إلا بعد تغطية المبالغ السابقة المستحقة واستيفاء شروط الأهلية.</li>
+                            <li>يخضع البديل للقواعد والشروط نفسها المطبقة على بقية المشتركين.</li>
+                        </ul>
+                    </div>
+
+                    <div class="bg-black/25 p-3 rounded-xl space-y-1">
+                        <p class="gold-text font-bold">ثالثًا: إذا لم يتوفر مشترك بديل:</p>
+                        <p class="opacity-90">تتولى الإدارة المقعد وتدفع المساهمات اليومية المستحقة عنه، وتخضع في هذا المقعد للقواعد نفسها المطبقة على البديل.</p>
+                    </div>
+
+                    <div class="bg-black/25 p-3 rounded-xl space-y-1 border border-amber-400/20">
+                        <p class="text-amber-300 font-bold">المسؤولية المترتبة على الاستبعاد:</p>
+                        <p class="opacity-90">يتحمل المشترك المستبعد المسؤولية عن إخلاله بالتزاماته التعاقدية، وما يترتب عليه من أضرار أو تبعات مالية أو قانونية وفق العقد واللائحة والقوانين النافذة، بما في ذلك التعويضات والغرامات التي تستحق قانونًا أو تقررها الجهات المختصة.</p>
+                    </div>
+                </div>
+
+                <!-- المادة التاسعة -->
+                <div class="p-4 bg-white/5 rounded-2xl border border-white/5 space-y-1.5">
+                    <p class="gold-text font-bold text-sm">المادة التاسعة: الانسحاب من الاشتراك</p>
+                    <p class="opacity-90">لا يحق للمشترك ترك التزاماته المالية معلقة أو الانسحاب بما يضر بحقوق بقية المجموعة.</p>
+                    <p class="opacity-90">ولا تُقبل تسوية الانسحاب إلا بعد سداد المتأخرات والالتزامات المالية المستحقة عليه واستكمال إجراءات التسوية المعتمدة لدى الإدارة، وفق أحكام العقد واللائحة.</p>
+                </div>
+
+                <!-- المادة العاشرة -->
+                <div class="p-4 bg-white/5 rounded-2xl border border-white/5">
+                    <p class="gold-text font-bold text-sm mb-2">المادة العاشرة: الوفاة والعجز</p>
+                    <ul class="list-disc pr-5 space-y-1 opacity-90">
+                        <li>عند وفاة المشترك، يجوز أن يحل محله أحد أفراد عائلته أو أحد ورثته بعد استكمال إجراءات إثبات الصفة ونقل الاشتراك.</li>
+                        <li>يواصل البديل الاشتراك وفق الشروط والالتزامات نفسها.</li>
+                        <li>تطبق سياسة الاستبعاد على البديل عند التأخر في السداد.</li>
+                        <li>في حالة العجز الذي يمنع المشترك من مواصلة السداد، تُطبق سياسة الاستبعاد وفق أحكام النظام.</li>
+                    </ul>
+                </div>
+
+                <!-- المادة الحادية عشرة -->
+                <div class="p-4 bg-white/5 rounded-2xl border border-white/5">
+                    <p class="gold-text font-bold text-sm mb-2">المادة الحادية عشرة: التطبيق وتسجيل المدفوعات</p>
+                    <ul class="list-disc pr-5 space-y-1 opacity-90">
+                        <li>التطبيق مخصص لعرض بيانات الاشتراك ومتابعة الالتزامات والحقوق المالية.</li>
+                        <li>لا يتم الدفع مباشرة من داخل التطبيق.</li>
+                        <li>تسجيل المدفوعات واعتمادها يتم بواسطة المتحصل أو الموظف المخول.</li>
+                        <li>يستطيع المشترك الاطلاع على حالة السداد والإيصالات والجوائز والخصومات المعتمدة.</li>
+                        <li>يجب مراجعة أي اختلاف في البيانات مع الإدارة أو الدعم.</li>
+                        <li>لا يجوز لأي موظف إجراء تعديل مالي خارج صلاحياته أو دون توثيق العملية وسببها.</li>
+                    </ul>
+                </div>
+
+                <!-- المادة الثانية عشرة -->
+                <div class="p-4 bg-white/5 rounded-2xl border border-white/5">
+                    <p class="gold-text font-bold text-sm mb-2">المادة الثانية عشرة: الحقوق المالية وتسوية نهاية الموسم</p>
+                    <ul class="list-disc pr-5 space-y-1 opacity-90">
+                        <li>تُوثّق جميع المبالغ والجوائز المستحقة لكل مشترك في حسابه.</li>
+                        <li>إذا استحق المشترك جائزة ولم يستلمها، تُضاف قيمتها إلى حسابه في التطبيق.</li>
+                        <li>عند نهاية الموسم تُجرى التسوية المالية النهائية.</li>
+                        <li>تُسلّم لكل مشترك جميع حقوقه المالية المستحقة، بما فيها الجوائز غير المستلمة.</li>
+                        <li>تُوثّق جميع عمليات الصرف والتسوية بإثباتات مالية معتمدة.</li>
+                    </ul>
+                </div>
+
+                <!-- المادة الثالثة عشرة -->
+                <div class="p-4 bg-white/5 rounded-2xl border border-white/5">
+                    <p class="gold-text font-bold text-sm mb-2">المادة الثالثة عشرة: الإدارة والصلاحيات</p>
+                    <ul class="list-disc pr-5 space-y-1 opacity-90">
+                        <li>يتولى مالك المشروع الإدارة العامة والإشراف على سير العمل.</li>
+                        <li>يعمل الموظفون وفق صلاحيات محددة ومعلنة داخليًا.</li>
+                        <li>تُسجل العمليات المالية والإدارية بما يسمح بمراجعتها وتدقيقها.</li>
+                        <li>لا يجوز تعديل السجلات المالية أو حذف العمليات السابقة دون توثيق وموافقة وفق الصلاحيات.</li>
+                        <li>تحتفظ الإدارة بحق اتخاذ الإجراءات التنظيمية اللازمة لحماية حقوق المشتركين والمجموعات.</li>
+                    </ul>
+                </div>
+
+                <!-- المادة الرابعة عشرة -->
+                <div class="p-4 bg-white/5 rounded-2xl border border-white/5 space-y-1.5">
+                    <p class="gold-text font-bold text-sm">المادة الرابعة عشرة: الشكاوى والاعتراضات</p>
+                    <p class="opacity-90">يحق للمشترك تقديم شكوى أو اعتراض عن طريق:</p>
+                    <ul class="list-disc pr-5 space-y-1 opacity-90">
+                        <li>خدمة الدعم داخل التطبيق.</li>
+                        <li>الحسابات الرسمية لهكبة المليون الأسبوعية.</li>
+                        <li>التواصل المباشر مع الإدارة.</li>
+                    </ul>
+                    <p class="opacity-90 pt-1">وتلتزم الإدارة بمراجعة الشكاوى والتحقق من السجلات والمستندات المتعلقة بها، وإبلاغ المشترك بنتيجة المراجعة.</p>
+                </div>
+
+                <!-- المادة الخامسة عشرة -->
+                <div class="p-4 bg-white/5 rounded-2xl border border-white/5">
+                    <p class="gold-text font-bold text-sm mb-2">المادة الخامسة عشرة: العقد والإقرار</p>
+                    <ul class="list-disc pr-5 space-y-1 opacity-90">
+                        <li>يخضع الاشتراك لهذه الشروط واللائحة الداخلية المعتمدة.</li>
+                        <li>يوقّع المشترك الحاضر شخصيًا عقد الاشتراك.</li>
+                        <li>يوافق المشترك المسجل إلكترونيًا على الإقرار والشروط داخل التطبيق قبل تفعيل اشتراكه.</li>
+                        <li>تعد الموافقة الإلكترونية الموثقة جزءًا من سجل الاشتراك، وفق المتطلبات القانونية المعمول بها.</li>
+                        <li>يقر المشترك بأنه قرأ الشروط وفهم حقوقه والتزاماته، وخاصة أحكام التأخر والاستبعاد والتسوية المالية.</li>
+                    </ul>
+                </div>
+
+                <!-- إقرار المشترك -->
+                <div class="p-4 bg-[#d4af37]/15 rounded-2xl border border-[#d4af37]/40 space-y-2">
+                    <p class="gold-text font-extrabold text-sm">📜 إقرار المشترك</p>
+                    <p class="text-white leading-relaxed">أقر أنا صاحب الاشتراك بأنني قرأت نظام هكبة المليون الأسبوعية وشروطها وأحكامها، وفهمت قيمة مساهماتي والتزاماتي المالية، وآلية القرعات والجوائز ومخصص التشغيل، وسياسة التأخر والاستبعاد والانسحاب، وأوافق على الالتزام بها.</p>
+                    <p class="text-white leading-relaxed">وأقر بأنني أدرك أن التأخر أسبوعًا كاملًا قد يؤدي إلى استبعادي، وأن الاستبعاد تترتب عليه تسويات مالية والتزامات بحسب حالتي في المجموعة، ولا يعفيني من الحقوق والالتزامات المقررة في العقد واللائحة.</p>
                 </div>
             </div>
-            <button onclick="hideTerms()" class="w-full mt-10 btn-gold">أقر وأوافق</button>
+
+            <div class="mt-4 shrink-0 space-y-2">
+                <p id="terms-scroll-hint" class="text-center text-[11px] text-amber-300 font-bold">↓ يرجى التمرير وقراءة جميع المواد حتى النهاية لتفعيل زر الموافقة</p>
+                <button id="btn-accept-terms" type="button" disabled onclick="acceptTermsAndClose()" class="w-full btn-gold opacity-40 cursor-not-allowed text-sm sm:text-base">أوافق على الشروط والأحكام وأطلب تفعيل اشتراكي</button>
+            </div>
         </div>
     </div>
 </body>
