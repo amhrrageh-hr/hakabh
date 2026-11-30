@@ -15,6 +15,10 @@ env/
 *.db-wal
 cookies.txt
 .env
+gdrive_credentials.json
+gdrive_token.json
+credentials.json
+client_secret_*.json
 
 # Backups and temporary reports
 *_backup.py.bak
