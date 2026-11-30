@@ -1360,10 +1360,29 @@ def init_db(force_migration=False):
         db.close()
 
 
-def get_linked_subscriber_accounts(db: Session, sub_or_id) -> list:
+def get_archived_season_ids(db: Session) -> set:
+    """إرجاع مجموعة معرفات المواسم المؤرشفة (status == 'archived')."""
+    try:
+        rows = db.query(Season.id).filter(func.lower(Season.status) == "archived").all()
+        return {r[0] for r in rows if r[0] is not None}
+    except Exception:
+        return set()
+
+def is_season_archived(db: Session, season_id) -> bool:
+    """التحقق مما إذا كان الموسم المحدد مؤرشفاً."""
+    if not season_id:
+        return False
+    try:
+        s = db.get(Season, int(season_id))
+        return bool(s and (s.status or "").strip().lower() == "archived")
+    except Exception:
+        return False
+
+def get_linked_subscriber_accounts(db: Session, sub_or_id, exclude_archived: bool = False) -> list:
     """
     جلب جميع حسابات المشترك في الفئات المختلفة المرتبطة بنفس المشترك (عبر رقم الهاتف أو الاسم).
     مرتبة حسب المعرف (الأقدم فالأحدث).
+    عند تمرير exclude_archived=True يتم استبعاد جميع حسابات المواسم المؤرشفة تماماً.
     """
     if not sub_or_id:
         return []
@@ -1390,6 +1409,12 @@ def get_linked_subscriber_accounts(db: Session, sub_or_id) -> list:
         )
     else:
         accounts = [sub]
+
+    if exclude_archived:
+        archived_ids = get_archived_season_ids(db)
+        if archived_ids:
+            accounts = [a for a in accounts if getattr(a, "season_id", None) not in archived_ids]
+        return accounts
 
     if not accounts:
         return [sub]

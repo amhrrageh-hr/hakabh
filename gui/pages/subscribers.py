@@ -939,15 +939,30 @@ class SubscribersMixin:
                 new_acc = (dialog.ent_acc.text() or "").strip()
                 new_pwd = (dialog.ent_pwd.text() or "").strip()
 
-                linked_accounts = db_mod.get_linked_subscriber_accounts(self.db, sub)
+                # عزل بيانات المواسم المؤرشفة تماماً: تعديل الموسم المفتوح لا يمس الموسم المؤرشف والعكس
+                is_sub_archived = db_mod.is_season_archived(self.db, getattr(sub, "season_id", None))
+                if is_sub_archived:
+                    all_linked = db_mod.get_linked_subscriber_accounts(self.db, sub, exclude_archived=False)
+                    linked_accounts = [a for a in all_linked if a.season_id == sub.season_id] or [sub]
+                else:
+                    linked_accounts = db_mod.get_linked_subscriber_accounts(self.db, sub, exclude_archived=True) or [sub]
                 linked_ids = {a.id for a in linked_accounts}
 
-                # التحقق من عدم استخدام رقم الهاتف الجديد لمشترك آخر مختلف
+                # التحقق من عدم استخدام رقم الهاتف الجديد لمشترك آخر مختلف ضمن نفس النطاق
                 if new_phone and new_phone != (sub.phone or "").strip():
-                    existing_phone = self.db.query(db_mod.Subscriber).filter(
+                    q_ex_phone = self.db.query(db_mod.Subscriber).filter(
                         db_mod.Subscriber.phone == new_phone,
                         ~db_mod.Subscriber.id.in_(linked_ids)
-                    ).first()
+                    )
+                    if is_sub_archived:
+                        q_ex_phone = q_ex_phone.filter(db_mod.Subscriber.season_id == sub.season_id)
+                    else:
+                        arch_ids = db_mod.get_archived_season_ids(self.db)
+                        if arch_ids:
+                            q_ex_phone = q_ex_phone.filter(
+                                (db_mod.Subscriber.season_id == None) | (~db_mod.Subscriber.season_id.in_(arch_ids))
+                            )
+                    existing_phone = q_ex_phone.first()
                     if existing_phone:
                         ModernDialog(
                             self,

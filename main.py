@@ -510,24 +510,57 @@ async def login_auth(
         if not raw_input:
             return JSONResponse(status_code=400, content={"message": "أدخل رقم المشترك أو الهاتف."})
 
-        # Find subscriber by subscriber_number OR phone
+        # Find subscriber by subscriber_number OR phone (prioritizing active/non-archived seasons)
+        archived_season_ids = db_mod.get_archived_season_ids(db)
+        curr_season_obj = db_mod.get_current_season(db)
+        curr_season_id = curr_season_obj.id if curr_season_obj else None
+
+        def _pick_best_active_account(candidates_list):
+            non_arch = [s for s in candidates_list if getattr(s, "season_id", None) not in archived_season_ids]
+            if not non_arch:
+                return None, len(candidates_list) > 0
+            # الأولوية: الموسم النشط الحالي ثم المقبول ثم الأحدث
+            non_arch.sort(
+                key=lambda s: (
+                    0 if (curr_season_id and s.season_id == curr_season_id) else 1,
+                    0 if (s.status == "accepted") else 1,
+                    -(s.id or 0),
+                )
+            )
+            return non_arch[0], False
+
+        sub = None
+        only_archived_found = False
         try:
-            sub = db.query(db_mod.Subscriber).filter(
+            num_matches = db.query(db_mod.Subscriber).filter(
                 func.lower(db_mod.Subscriber.subscriber_number) == normalized_number
-            ).first()
+            ).all()
+            if num_matches:
+                sub, only_archived_found = _pick_best_active_account(num_matches)
+
             if not sub and normalized_phone:
-                matched_subs = db.query(db_mod.Subscriber).filter(
+                phone_matches = db.query(db_mod.Subscriber).filter(
                     db_mod.Subscriber.phone == normalized_phone
-                ).order_by(db_mod.Subscriber.id.asc()).all()
-                if matched_subs:
-                    sub = next((s for s in matched_subs if s.status == "accepted"), matched_subs[0])
+                ).all()
+                if phone_matches:
+                    sub, phone_only_arch = _pick_best_active_account(phone_matches)
+                    only_archived_found = only_archived_found or phone_only_arch
         except Exception as query_err:
             logger.error(f"Login query error, fallback to phone only: {query_err}")
             traceback.print_exc()
-            sub = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.phone == normalized_phone).first()
+            phone_matches = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.phone == normalized_phone).all()
+            sub, only_archived_found = _pick_best_active_account(phone_matches)
 
-        if not sub and normalized_phone:
-            sub = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.phone == raw_input).first()
+        if not sub and not only_archived_found and normalized_phone:
+            raw_matches = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.phone == raw_input).all()
+            if raw_matches:
+                sub, only_archived_found = _pick_best_active_account(raw_matches)
+
+        if not sub and only_archived_found:
+            return JSONResponse(
+                status_code=403,
+                content={"message": "تم أرشفة هذا الموسم؛ لمراجعة حساباتك السابقة يرجى التواصل مع الإدارة."}
+            )
 
         if not sub:
             print(f"[login] لم يتم العثور على المشترك: {raw_input}", flush=True)
@@ -641,6 +674,17 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
         if not sub:
             request.session.clear()
             return RedirectResponse(url="/login")
+
+        # إذا كان الموسم التابع لهذا الحساب قد أُرشف، نحول المشترك تلقائياً لحسابه في الموسم النشط أو نغلق الجلسة
+        if db_mod.is_season_archived(db, getattr(sub, "season_id", None)):
+            active_linked = db_mod.get_linked_subscriber_accounts(db, sub, exclude_archived=True)
+            if active_linked:
+                sub = next((a for a in active_linked if a.status == "accepted"), active_linked[-1])
+                sub_id = sub.id
+                request.session["sub_id"] = int(sub.id)
+            else:
+                request.session.clear()
+                return RedirectResponse(url="/login")
 
         # تحديث وقت آخر ظهور وحالة الاتصال وتسجيل الزيارة
         sub.last_seen = db_mod.get_utc_now()
@@ -870,8 +914,8 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
 
         season_name = sub.season.name if (hasattr(sub, 'season') and sub.season) else (category_info.season.name if (category_info and hasattr(category_info, 'season') and category_info.season) else "الموسم الأول")
 
-        # ─── جلب جميع حسابات المشترك في الفئات المختلفة والفئات المتاحة للاشتراك الإضافي ───
-        linked_accounts = db_mod.get_linked_subscriber_accounts(db, sub)
+        # ─── جلب جميع حسابات المشترك في الفئات المختلفة (مع إخفاء المواسم المؤرشفة تماماً) ───
+        linked_accounts = db_mod.get_linked_subscriber_accounts(db, sub, exclude_archived=True)
         subscribed_cat_names = {
             (a.category or "").strip() for a in linked_accounts if a.category
         }
@@ -954,10 +998,10 @@ async def switch_subscriber_account(
     if not current_sub:
         return JSONResponse(status_code=404, content={"success": False, "message": "الحساب الحالي غير موجود"})
 
-    linked = db_mod.get_linked_subscriber_accounts(db, current_sub)
+    linked = db_mod.get_linked_subscriber_accounts(db, current_sub, exclude_archived=True)
     allowed_ids = {a.id for a in linked}
     if int(target_sub_id) not in allowed_ids:
-        return JSONResponse(status_code=403, content={"success": False, "message": "غير مصرح بالانتقال لهذا الحساب"})
+        return JSONResponse(status_code=403, content={"success": False, "message": "غير مصرح بالانتقال لهذا الحساب أو أنه يتبع موسماً مؤرشفاً، يرجى التواصل مع الإدارة."})
 
     target_sub = db.get(db_mod.Subscriber, int(target_sub_id))
     if not target_sub:
@@ -998,7 +1042,7 @@ async def subscriber_join_another_category(
         return JSONResponse(status_code=400, content={"success": False, "message": "الفئة المختارة غير متاحة حالياً."})
 
     # التحقق الصارم: حساب واحد فقط للمشترك في نفس الفئة الأساسية مهما تعددت مجموعاتها!
-    linked_accounts = db_mod.get_linked_subscriber_accounts(db, current_sub)
+    linked_accounts = db_mod.get_linked_subscriber_accounts(db, current_sub, exclude_archived=True)
     existing_same = db_mod.find_existing_account_in_same_base_category(
         db,
         current_sub.phone,
@@ -2166,15 +2210,24 @@ async def update_profile(
     if not sub:
         return JSONResponse(status_code=404, content={"message": "المشترك غير موجود"})
         
-    linked_accounts = db_mod.get_linked_subscriber_accounts(db, sub)
+    # تحديث حسابات المواسم غير المؤرشفة فقط حتى يبقى أرشيف المواسم السابقة ثابتاً لا يتغير
+    linked_accounts = db_mod.get_linked_subscriber_accounts(db, sub, exclude_archived=True)
+    if not linked_accounts:
+        return JSONResponse(status_code=403, content={"message": "لا يمكن تعديل بيانات حساب تابع لموسم مؤرشف، يرجى التواصل مع الإدارة."})
     linked_ids = {a.id for a in linked_accounts}
+    archived_ids = db_mod.get_archived_season_ids(db)
 
-    # Check if the new phone is used by another subscriber
+    # Check if the new phone is used by another active (non-archived) subscriber
     if phone != sub.phone:
-        existing_phone = db.query(db_mod.Subscriber).filter(
+        q_phone = db.query(db_mod.Subscriber).filter(
             db_mod.Subscriber.phone == phone,
             ~db_mod.Subscriber.id.in_(linked_ids)
-        ).first()
+        )
+        if archived_ids:
+            q_phone = q_phone.filter(
+                (db_mod.Subscriber.season_id == None) | (~db_mod.Subscriber.season_id.in_(archived_ids))
+            )
+        existing_phone = q_phone.first()
         if existing_phone:
             return JSONResponse(status_code=400, content={"message": "رقم الهاتف مسجل مسبقاً لمشترك آخر"})
 
