@@ -53,12 +53,20 @@ def _get_incentive_max_late(db: Session) -> int:
 
 @router.get("/stats", response_model=DrawStatsSummaryOut)
 def get_draw_stats(db: Session = Depends(get_db)):
-    """حساب إحصائيات التأهل للسحب لجميع الفئات دفعة واحدة على الخادم"""
+    """حساب إحصائيات التأهل للسحب لفئات الموسم النشط فقط دفعة واحدة على الخادم"""
     today = datetime.datetime.now()
     today_date = today.date()
-    categories = db.query(db_mod.Category).all()
+    curr_s = db_mod.get_current_season(db)
+    season_id = curr_s.id if curr_s else None
 
-    all_accepted_subs = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.status == "accepted").all()
+    q_cats = db.query(db_mod.Category)
+    q_subs = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.status == "accepted")
+    if season_id:
+        q_cats = q_cats.filter(db_mod.Category.season_id == season_id)
+        q_subs = q_subs.filter(db_mod.Subscriber.season_id == season_id)
+
+    categories = q_cats.order_by(db_mod.Category.id.asc()).all()
+    all_accepted_subs = q_subs.all()
     fin_status_map = db_mod.calculate_financial_status_batch(all_accepted_subs, db)
 
     disciplined_subs = [s for s in all_accepted_subs if fin_status_map.get(s.id) not in ["late", "suspended"]]
@@ -92,14 +100,15 @@ def get_draw_stats(db: Session = Depends(get_db)):
         subs_by_cat.setdefault(s.category, []).append(s)
 
     max_late_allowed = _get_incentive_max_late(db)
-    weekly_won_subs = {
-        w[0] for w in db.query(db_mod.Winner.subscriber_number).filter(
-            or_(
-                db_mod.Winner.draw_type.contains("الاسبوعية"),
-                db_mod.Winner.draw_type.contains("الأسبوعية")
-            )
-        ).all() if w[0]
-    }
+    q_win_s = db.query(db_mod.Winner.subscriber_number).filter(
+        or_(
+            db_mod.Winner.draw_type.contains("الاسبوعية"),
+            db_mod.Winner.draw_type.contains("الأسبوعية")
+        )
+    )
+    if season_id:
+        q_win_s = q_win_s.filter(db_mod.Winner.season_id == season_id)
+    weekly_won_subs = {w[0] for w in q_win_s.all() if w[0]}
     results = []
 
     for cat in categories:
@@ -171,9 +180,14 @@ def get_draw_candidates(
     cycle: Optional[str] = "auto",
     db: Session = Depends(get_db)
 ):
-    """جلب قائمة المشتركين المؤهلين للقرعة المحددة"""
+    """جلب قائمة المشتركين المؤهلين للقرعة المحددة ضمن الموسم النشط فقط"""
     today = datetime.datetime.now()
+    curr_s = db_mod.get_current_season(db)
+    season_id = curr_s.id if curr_s else None
+
     query = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.status == "accepted")
+    if season_id:
+        query = query.filter(db_mod.Subscriber.season_id == season_id)
     if category and category != "الكل":
         query = query.filter(db_mod.Subscriber.category == category)
     
@@ -191,7 +205,10 @@ def get_draw_candidates(
         .group_by(db_mod.Payment.subscriber_id).all()
     ) if sub_ids else {}
 
-    cats_map = {c.name: c for c in db.query(db_mod.Category).all()}
+    q_cats_c = db.query(db_mod.Category)
+    if season_id:
+        q_cats_c = q_cats_c.filter(db_mod.Category.season_id == season_id)
+    cats_map = {c.name: c for c in q_cats_c.all()}
     max_late_allowed = _get_incentive_max_late(db)
 
     # جلب دفعات هؤلاء المشتركين
@@ -212,16 +229,18 @@ def get_draw_candidates(
     for p in payments_data:
         payments_by_sub.setdefault(p[0], []).append(p)
 
-    # استبعاد المشتركين الفائزين بالقرعة الأسبوعية سابقاً لمنع تكرار فوزهم في السحوبات اللاحقة
+    # استبعاد المشتركين الفائزين بالقرعة الأسبوعية سابقاً ضمن نفس الموسم لمنع تكرار فوزهم في السحوبات اللاحقة
     weekly_won_subs = set()
     if "اسبوعية" in draw_type or "أسبوعية" in draw_type:
-        winners_q = db.query(db_mod.Winner.subscriber_number).filter(
+        winners_q_obj = db.query(db_mod.Winner.subscriber_number).filter(
             or_(
                 db_mod.Winner.draw_type.contains("الاسبوعية"),
                 db_mod.Winner.draw_type.contains("الأسبوعية")
             )
-        ).all()
-        for (w_num,) in winners_q:
+        )
+        if season_id:
+            winners_q_obj = winners_q_obj.filter(db_mod.Winner.season_id == season_id)
+        for (w_num,) in winners_q_obj.all():
             if w_num:
                 weekly_won_subs.add(w_num)
 
@@ -421,8 +440,13 @@ def get_draw_excluded(
     search: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
-    """جلب قائمة المستبعدين من السحب مع توضيح سبب الاستبعاد بدقة وبأداء عالٍ"""
+    """جلب قائمة المستبعدين من السحب ضمن الموسم النشط فقط مع توضيح سبب الاستبعاد بدقة وبأداء عالٍ"""
+    curr_s = db_mod.get_current_season(db)
+    season_id = curr_s.id if curr_s else None
+
     query = db.query(db_mod.Subscriber)
+    if season_id:
+        query = query.filter(db_mod.Subscriber.season_id == season_id)
     if category and category != "الكل":
         query = query.filter(db_mod.Subscriber.category == category)
     if search:
@@ -491,8 +515,13 @@ def list_winners(
     limit: int = 100,
     db: Session = Depends(get_db)
 ):
-    """جلب سجل الفائزين مع تفاصيل المشتركين والتصفية السريعة"""
+    """جلب سجل الفائزين ضمن الموسم النشط فقط مع تفاصيل المشتركين والتصفية السريعة"""
+    curr_s = db_mod.get_current_season(db)
+    season_id = curr_s.id if curr_s else None
+
     query = db.query(db_mod.Winner)
+    if season_id:
+        query = query.filter(db_mod.Winner.season_id == season_id)
     if draw_type and draw_type != "الكل":
         query = query.filter(db_mod.Winner.draw_type.contains(draw_type))
 
@@ -503,7 +532,10 @@ def list_winners(
     # جلب المشتركين الفائزين فقط بدلاً من جلب قاعدة البيانات كاملة
     sub_numbers = [w.subscriber_number for w in winners if w.subscriber_number]
     if sub_numbers:
-        subs = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.subscriber_number.in_(sub_numbers)).all()
+        q_ws = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.subscriber_number.in_(sub_numbers))
+        if season_id:
+            q_ws = q_ws.filter(db_mod.Subscriber.season_id == season_id)
+        subs = q_ws.all()
         sub_map = {s.subscriber_number: s for s in subs}
     else:
         sub_map = {}
