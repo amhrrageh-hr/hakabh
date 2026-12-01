@@ -65,6 +65,9 @@
                 {% endif %}
             </button>
             {% if staff.role == 'مدير' %}
+            <button class="tab-btn" onclick="switchMainTab('capital-tab', this); loadCapitalTab();">
+                <span>💰</span> إدارة رأس المال
+            </button>
             <button class="tab-btn" onclick="switchMainTab('draw-tab', this)">
                 <span>🏆</span> إدارة القرعة والجوائز
             </button>
@@ -893,6 +896,135 @@
             </div>
         </div>
 
+        <!-- ══════════════════════════════════════════════════ -->
+        <!-- TAB: إدارة رأس المال (للمدير فقط)                -->
+        <!-- ══════════════════════════════════════════════════ -->
+        <div id="capital-tab" class="tab-pane">
+            <div class="admin-card" style="padding: 20px;">
+                <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px;">
+                    <div>
+                        <h3 class="admin-card-title" style="margin:0;"><span>💰</span> إدارة رأس المال والسيولة</h3>
+                        <p class="admin-card-desc" style="margin:4px 0 0;">متابعة الإيرادات، الجوائز المصروفة، المصاريف التشغيلية، وصافي السيولة للموسم النشط</p>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                        <span id="cap-season-badge" style="background:#e0f2fe;color:#0369a1;padding:6px 12px;border-radius:10px;font-weight:800;font-size:0.85rem;">🏷️ الموسم النشط</span>
+                        <select id="cap-cat-filter" onchange="loadCapitalTab()" style="padding:7px 12px;border-radius:8px;border:1px solid var(--border);font-family:inherit;">
+                            <option value="">كل الفئات</option>
+                        </select>
+                        <button type="button" class="btn-compact btn-primary" onclick="loadCapitalTab()">🔄 تحديث</button>
+                    </div>
+                </div>
+
+                <!-- 6 بطاقات مالية -->
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:20px;">
+                    <div style="background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:12px;padding:14px;">
+                        <div style="font-size:0.8rem;color:#64748b;font-weight:700;">إجمالي رأس المال المتوقع</div>
+                        <div id="cap-kpi-expected" style="font-size:1.25rem;font-weight:900;color:#1e293b;margin-top:6px;">0 ر.ي</div>
+                    </div>
+                    <div style="background:#ecfdf5;border:1.5px solid #6ee7b7;border-radius:12px;padding:14px;">
+                        <div style="font-size:0.8rem;color:#047857;font-weight:700;">إجمالي المحصّل (الإيرادات)</div>
+                        <div id="cap-kpi-collected" style="font-size:1.25rem;font-weight:900;color:#065f46;margin-top:6px;">0 ر.ي</div>
+                    </div>
+                    <div style="background:#fffbeb;border:1.5px solid #fcd34d;border-radius:12px;padding:14px;">
+                        <div style="font-size:0.8rem;color:#b45309;font-weight:700;">الجوائز والتسويات المصروفة</div>
+                        <div id="cap-kpi-payouts" style="font-size:1.25rem;font-weight:900;color:#92400e;margin-top:6px;">0 ر.ي</div>
+                    </div>
+                    <div style="background:#fef2f2;border:1.5px solid #fca5a5;border-radius:12px;padding:14px;">
+                        <div style="font-size:0.8rem;color:#b91c1c;font-weight:700;">المصاريف التشغيلية</div>
+                        <div id="cap-kpi-expenses" style="font-size:1.25rem;font-weight:900;color:#991b1b;margin-top:6px;">0 ر.ي</div>
+                    </div>
+                    <div style="background:#eff6ff;border:1.5px solid #93c5fd;border-radius:12px;padding:14px;">
+                        <div style="font-size:0.8rem;color:#1d4ed8;font-weight:700;">صافي السيولة المتاحة</div>
+                        <div id="cap-kpi-net" style="font-size:1.25rem;font-weight:900;color:#1e3a8a;margin-top:6px;">0 ر.ي</div>
+                    </div>
+                    <div style="background:#fdf2f8;border:1.5px solid #f9a8d4;border-radius:12px;padding:14px;">
+                        <div style="font-size:0.8rem;color:#be185d;font-weight:700;">المتأخرات (غير المسدد)</div>
+                        <div id="cap-kpi-remaining" style="font-size:1.25rem;font-weight:900;color:#9d174d;margin-top:6px;">0 ر.ي</div>
+                    </div>
+                </div>
+
+                <!-- التبويبات الفرعية لإدارة رأس المال -->
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
+                    <button type="button" class="draw-subtab-btn cap-subtab-btn active" onclick="switchCapitalSubTab('cap-cats-view', this)">📊 ملخص الفئات والمجموعات</button>
+                    <button type="button" class="draw-subtab-btn cap-subtab-btn" onclick="switchCapitalSubTab('cap-expenses-view', this)">🧾 المصاريف التشغيلية</button>
+                    <button type="button" class="draw-subtab-btn cap-subtab-btn" onclick="switchCapitalSubTab('cap-winners-view', this)">🏆 تسليم الجوائز للفائزين</button>
+                </div>
+
+                <!-- 1. ملخص الفئات -->
+                <div id="cap-cats-view" class="cap-subtab-view" style="display:block;overflow-x:auto;">
+                    <table class="draw-table" style="width:100%;">
+                        <thead>
+                            <tr>
+                                <th>الفئة / المجموعة</th>
+                                <th>المشتركين</th>
+                                <th>القسط اليومي</th>
+                                <th>المحصّل</th>
+                                <th>المتبقي</th>
+                                <th>نسبة التحصيل</th>
+                            </tr>
+                        </thead>
+                        <tbody id="cap-cats-tbody">
+                            <tr><td colspan="6" style="text-align:center;padding:20px;">جاري التحميل...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- 2. المصاريف التشغيلية -->
+                <div id="cap-expenses-view" class="cap-subtab-view" style="display:none;">
+                    <form onsubmit="addCapitalExpense(event)" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;background:#f8fafc;padding:14px;border-radius:12px;border:1px solid #e2e8f0;margin-bottom:16px;">
+                        <input type="text" id="cap-exp-title" placeholder="بيان المصروف *" required style="padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;">
+                        <input type="number" step="0.01" id="cap-exp-amount" placeholder="المبلغ (ر.ي) *" required style="padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;">
+                        <select id="cap-exp-cat" style="padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;">
+                            <option value="سيرفرات وتقنية">سيرفرات وتقنية</option>
+                            <option value="رسائل SMS">رسائل SMS</option>
+                            <option value="رواتب وأجور">رواتب وأجور</option>
+                            <option value="تسويق وإعلانات">تسويق وإعلانات</option>
+                            <option value="أخرى">أخرى</option>
+                        </select>
+                        <input type="text" id="cap-exp-note" placeholder="ملاحظات (اختياري)" style="padding:8px 10px;border-radius:8px;border:1px solid #cbd5e1;">
+                        <button type="submit" class="btn-compact btn-primary" style="background:#059669;">➕ إضافة مصروف</button>
+                    </form>
+                    <div style="overflow-x:auto;">
+                        <table class="draw-table" style="width:100%;">
+                            <thead>
+                                <tr>
+                                    <th>البيان</th>
+                                    <th>التصنيف</th>
+                                    <th>المبلغ</th>
+                                    <th>التاريخ</th>
+                                    <th>الملاحظات</th>
+                                    <th>إجراء</th>
+                                </tr>
+                            </thead>
+                            <tbody id="cap-expenses-tbody">
+                                <tr><td colspan="6" style="text-align:center;padding:20px;">جاري التحميل...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- 3. تسليم الجوائز للفائزين -->
+                <div id="cap-winners-view" class="cap-subtab-view" style="display:none;overflow-x:auto;">
+                    <table class="draw-table" style="width:100%;">
+                        <thead>
+                            <tr>
+                                <th>الرقم</th>
+                                <th>اسم الفائز</th>
+                                <th>الفئة</th>
+                                <th>نوع الجائزة</th>
+                                <th>المبلغ المصروف</th>
+                                <th>الحالة</th>
+                                <th>إجراء</th>
+                            </tr>
+                        </thead>
+                        <tbody id="cap-winners-tbody">
+                            <tr><td colspan="7" style="text-align:center;padding:20px;">جاري التحميل...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
         <!-- ── MODAL: Add/Edit Message ── -->
         <div id="msg-modal" class="modal-overlay-custom">
             <div class="modal-box-custom">
@@ -1038,6 +1170,7 @@
         try { window.SUBSCRIBERS_DATA = JSON.parse(document.getElementById('subscribers-data').textContent || '{}'); } catch (e) { window.SUBSCRIBERS_DATA = {}; }
     </script>
     <script src="/static/js/staff_draw.js?v=2.5"></script>
+    <script src="/static/js/staff_capital.js?v=1.0"></script>
     {% endif %}
     <!-- نظام تسجيل الخروج التلقائي عند عدم النشاط -->
     <script src="/static/js/auto-logout.js?v=2.2"></script>

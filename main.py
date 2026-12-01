@@ -2554,6 +2554,232 @@ async def delete_message(msg_id: int, request: Request, db: Session = Depends(ge
     db.commit()
     return JSONResponse(content={"success": True, "message": "تم حذف الرسالة بنجاح"})
 
+
+# =====================================================================
+#  إدارة رأس المال في موقع الويب (متاح للمدير فقط - حسب الموسم النشط)
+# =====================================================================
+@app.get("/api/admin/capital/overview")
+async def admin_capital_overview(
+    request: Request,
+    category: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    """جلب ملخص رأس المال، الفئات، المصاريف، وتسليم الجوائز للموسم النشط (للمدير فقط)."""
+    if not _is_manager(request, db):
+        return JSONResponse(status_code=403, content={"error": "صلاحية غير كافية - متاح للمدير فقط"})
+
+    curr_s = db_mod.get_current_season(db)
+    season_id = curr_s.id if curr_s else None
+    season_name = curr_s.name if curr_s else "الموسم الحالي"
+    cat_filter = (category or "").strip()
+
+    # 1. الفئات في الموسم النشط
+    q_cats = db.query(db_mod.Category)
+    if season_id:
+        q_cats = q_cats.filter(db_mod.Category.season_id == season_id)
+    all_cats = q_cats.order_by(db_mod.Category.id.asc()).all()
+    filtered_cats = [c for c in all_cats if not cat_filter or c.name == cat_filter]
+
+    # 2. إحصائيات الأقساط للموسم النشط (مع فلتر الفئة إن وجد)
+    q_pay_base = db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0.0)).join(
+        db_mod.Subscriber, db_mod.Payment.subscriber_id == db_mod.Subscriber.id
+    )
+    if season_id:
+        q_pay_base = q_pay_base.filter(db_mod.Subscriber.season_id == season_id)
+    if cat_filter:
+        q_pay_base = q_pay_base.filter(db_mod.Subscriber.category == cat_filter)
+
+    total_expected = float(q_pay_base.scalar() or 0.0)
+    total_collected = float(q_pay_base.filter(db_mod.Payment.is_paid == True).scalar() or 0.0)
+    total_remaining = float(q_pay_base.filter(db_mod.Payment.is_paid == False).scalar() or 0.0)
+
+    # 3. المصاريف التشغيلية للموسم النشط
+    q_exp = db.query(db_mod.Expense)
+    if season_id:
+        q_exp = q_exp.filter(db_mod.Expense.season_id == season_id)
+    expenses_rows = q_exp.order_by(db_mod.Expense.date.desc()).all()
+    total_expenses = sum(float(e.amount or 0.0) for e in expenses_rows)
+
+    # 4. الفائزون والجوائز المصروفة في الموسم النشط
+    q_win = db.query(db_mod.Winner)
+    if season_id:
+        q_win = q_win.filter(db_mod.Winner.season_id == season_id)
+    winners_rows = q_win.order_by(db_mod.Winner.draw_date.desc()).all()
+
+    win_nums = list({w.subscriber_number for w in winners_rows if w.subscriber_number})
+    subs_by_num = {}
+    if win_nums:
+        q_ws = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.subscriber_number.in_(win_nums))
+        if season_id:
+            q_ws = q_ws.filter(db_mod.Subscriber.season_id == season_id)
+        for s in q_ws.all():
+            subs_by_num[s.subscriber_number] = s
+
+    winners_list = []
+    total_payouts = 0.0
+    for w in winners_rows:
+        sub = subs_by_num.get(w.subscriber_number)
+        s_cat = sub.category if sub else "—"
+        if cat_filter and s_cat != cat_filter:
+            continue
+        p_amt = float(w.payout_amount or 0.0)
+        if w.is_received:
+            total_payouts += p_amt
+        winners_list.append({
+            "id": w.id,
+            "subscriber_number": w.subscriber_number or "-",
+            "sub_name": sub.name if sub else "—",
+            "category": s_cat,
+            "draw_type": w.draw_type or "سحب",
+            "cycle_number": w.cycle_number,
+            "payout_amount": p_amt,
+            "is_received": bool(w.is_received),
+            "draw_date": w.draw_date.strftime("%Y-%m-%d %H:%M") if w.draw_date else "-",
+            "received_date": w.received_date.strftime("%Y-%m-%d %H:%M") if (w.is_received and w.received_date) else "-",
+            "payout_note": w.payout_note or "",
+        })
+
+    net_cash = total_collected - total_payouts - total_expenses
+
+    # 5. ملخص الفئات
+    categories_summary = []
+    for c in filtered_cats:
+        q_sc = db.query(db_mod.Subscriber.id).filter(db_mod.Subscriber.category == c.name)
+        if season_id:
+            q_sc = q_sc.filter(db_mod.Subscriber.season_id == season_id)
+        s_ids = [r[0] for r in q_sc.all()]
+        c_paid = 0.0
+        c_rem = 0.0
+        if s_ids:
+            c_paid = float(
+                db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+                .filter(db_mod.Payment.subscriber_id.in_(s_ids), db_mod.Payment.is_paid == True).scalar() or 0.0
+            )
+            c_rem = float(
+                db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+                .filter(db_mod.Payment.subscriber_id.in_(s_ids), db_mod.Payment.is_paid == False).scalar() or 0.0
+            )
+        c_tot = c_paid + c_rem
+        rate = round((c_paid / c_tot) * 100.0, 1) if c_tot > 0 else 0.0
+        categories_summary.append({
+            "name": c.name,
+            "amount": float(c.amount or 0.0),
+            "prize_amount": float(c.prize_amount or 0.0),
+            "sub_count": len(s_ids),
+            "collected": c_paid,
+            "remaining": c_rem,
+            "rate": rate,
+        })
+
+    expenses_list = [
+        {
+            "id": e.id,
+            "title": e.title or "-",
+            "amount": float(e.amount or 0.0),
+            "category": e.category or "أخرى",
+            "date": e.date.strftime("%Y-%m-%d %H:%M") if e.date else "-",
+            "note": e.note or "",
+        }
+        for e in expenses_rows
+    ]
+
+    return JSONResponse(content={
+        "success": True,
+        "season_name": season_name,
+        "categories": [c.name for c in all_cats],
+        "stats": {
+            "total_expected": total_expected,
+            "total_collected": total_collected,
+            "total_payouts": total_payouts,
+            "total_expenses": total_expenses,
+            "net_cash": net_cash,
+            "total_remaining": total_remaining,
+        },
+        "categories_summary": categories_summary,
+        "expenses": expenses_list,
+        "winners": winners_list,
+    })
+
+
+@app.post("/api/admin/capital/expenses")
+async def admin_add_capital_expense(request: Request, db: Session = Depends(get_db)):
+    """إضافة مصروف تشغيلي جديد للموسم النشط (للمدير فقط)."""
+    if not _is_manager(request, db):
+        return JSONResponse(status_code=403, content={"error": "صلاحية غير كافية - متاح للمدير فقط"})
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"error": "بيانات غير صالحة"})
+
+    title = (data.get("title") or "").strip()
+    category = (data.get("category") or "أخرى").strip()
+    note = (data.get("note") or "").strip()
+    try:
+        amount = float(data.get("amount") or 0)
+    except (TypeError, ValueError):
+        amount = 0.0
+
+    if not title or amount <= 0:
+        return JSONResponse(status_code=400, content={"error": "يرجى إدخال بيان المصروف ومبلغ أكبر من صفر"})
+
+    curr_s = db_mod.get_current_season(db)
+    new_exp = db_mod.Expense(
+        title=title,
+        amount=amount,
+        category=category,
+        note=note or None,
+        date=datetime.datetime.now(),
+        season_id=curr_s.id if curr_s else None,
+    )
+    db.add(new_exp)
+    db.commit()
+    return JSONResponse(content={"success": True, "message": "تم إضافة المصروف بنجاح", "id": new_exp.id})
+
+
+@app.delete("/api/admin/capital/expenses/{expense_id}")
+async def admin_delete_capital_expense(expense_id: int, request: Request, db: Session = Depends(get_db)):
+    """حذف مصروف تشغيلي (للمدير فقط)."""
+    if not _is_manager(request, db):
+        return JSONResponse(status_code=403, content={"error": "صلاحية غير كافية - متاح للمدير فقط"})
+    exp = db.get(db_mod.Expense, expense_id)
+    if not exp:
+        return JSONResponse(status_code=404, content={"error": "المصروف غير موجود"})
+    db.delete(exp)
+    db.commit()
+    return JSONResponse(content={"success": True, "message": "تم حذف المصروف بنجاح"})
+
+
+@app.post("/api/admin/capital/winners/{winner_id}/payout")
+async def admin_update_winner_payout(winner_id: int, request: Request, db: Session = Depends(get_db)):
+    """تأكيد أو تحديث تسليم جائزة فائز وتسجيل المبلغ الفعلي (للمدير فقط)."""
+    if not _is_manager(request, db):
+        return JSONResponse(status_code=403, content={"error": "صلاحية غير كافية - متاح للمدير فقط"})
+    w = db.get(db_mod.Winner, winner_id)
+    if not w:
+        return JSONResponse(status_code=404, content={"error": "سجل الفائز غير موجود"})
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"error": "بيانات غير صالحة"})
+
+    try:
+        payout_amount = float(data.get("payout_amount", w.payout_amount or 0.0))
+        if payout_amount < 0:
+            raise ValueError()
+    except (TypeError, ValueError):
+        return JSONResponse(status_code=400, content={"error": "يرجى إدخال مبلغ صحيح غير سالب"})
+
+    is_received = bool(data.get("is_received", True))
+    note = (data.get("payout_note") or "").strip()
+
+    w.payout_amount = payout_amount
+    w.is_received = is_received
+    w.received_date = datetime.datetime.now() if is_received else None
+    if note:
+        w.payout_note = note
+    db.commit()
+    return JSONResponse(content={"success": True, "message": "تم تحديث حالة تسليم الجائزة بنجاح"})
+
 @app.get("/logout")
 async def logout(request: Request):
     sub_id = request.session.get("sub_id")
