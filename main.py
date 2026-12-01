@@ -1249,6 +1249,10 @@ def process_staff_payment(
     note: str,
     client_reference: str = None
 ):
+    staff_obj = db.get(db_mod.Staff, staff_id) if staff_id else None
+    if staff_obj and (staff_obj.role or "").strip() == "مشاهد":
+        raise PermissionError("صلاحية «مشاهد» للعرض فقط ولا يُسمح بتسجيل السداد.")
+
     if amount <= 0:
         raise ValueError("المبلغ يجب أن يكون أكبر من صفر")
 

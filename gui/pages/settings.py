@@ -300,16 +300,45 @@ class SettingsMixin:
         con_users = QWidget()
         lay_users = QVBoxLayout(con_users)
         lay_users.setContentsMargins(20, 20, 20, 20)
-        lay_users.setSpacing(20)
+        lay_users.setSpacing(16)
+
+        # بطاقة ملخص الأدوار ومصفوفة الصلاحيات
+        roles_info_card = QFrame()
+        roles_info_card.setObjectName("StatCard")
+        ri_lay = QVBoxLayout(roles_info_card)
+        ri_lay.setSpacing(8)
+
+        ri_hdr = QHBoxLayout()
+        lbl_ri_title = QLabel("🛡️ دليل الصلاحيات وتوزيع المستخدمين")
+        lbl_ri_title.setStyleSheet("font-weight: bold; font-size: 14px; color: #0369a1;")
+        ri_hdr.addWidget(lbl_ri_title)
+        ri_hdr.addStretch()
+        self.lbl_users_summary_stats = QLabel("")
+        self.lbl_users_summary_stats.setStyleSheet("font-size: 12px; font-weight: bold; color: #0f766e;")
+        ri_hdr.addWidget(self.lbl_users_summary_stats)
+        ri_lay.addLayout(ri_hdr)
+
+        lbl_matrix = QLabel(
+            "• <b>مدير:</b> وصول كامل لجميع الأقسام والإعدادات والسحوبات والنسخ الاحتياطي وإدارة المستخدمين.<br>"
+            "• <b>محاسب:</b> لوحة التحكم، المشتركون، رأس المال والمصاريف، التقارير، وعُهد الموظفين.<br>"
+            "• <b>موظف:</b> لوحة التحكم والمشتركون (إضافة وعرض وتحصيل الأقساط فقط).<br>"
+            "• <b>مشاهد:</b> عرض وقراءة اللوحات والتقارير فقط (ممنوع من السداد أو التعديل أو الحذف)."
+        )
+        lbl_matrix.setWordWrap(True)
+        lbl_matrix.setStyleSheet("font-size: 12px; color: #475569; line-height: 1.5;")
+        ri_lay.addWidget(lbl_matrix)
+        lay_users.addWidget(roles_info_card)
 
         header = QHBoxLayout()
-        header.addWidget(QLabel("المستخدمين والصلاحيات"))
+        lbl_u_hdr = QLabel("المستخدمين والصلاحيات")
+        lbl_u_hdr.setStyleSheet("font-weight: bold; font-size: 15px;")
+        header.addWidget(lbl_u_hdr)
         header.addStretch()
         self.user_search_input = QLineEdit()
-        self.user_search_input.setPlaceholderText("ابحث باسم الموظف أو الهاتف...")
+        self.user_search_input.setPlaceholderText("ابحث باسم الموظف، الهاتف، أو رقم الموظف...")
         self.user_search_input.textChanged.connect(self.refresh_user_permissions_table)
         header.addWidget(self.user_search_input, 1)
-        btn_add_user = QPushButton("إضافة مستخدم")
+        btn_add_user = QPushButton("➕ إضافة مستخدم")
         btn_add_user.setObjectName("PrimaryBtn")
         btn_add_user.clicked.connect(self.add_user_from_settings)
         header.addWidget(btn_add_user)
@@ -839,12 +868,28 @@ class SettingsMixin:
 
     def refresh_user_permissions_table(self):
         search_txt = self.user_search_input.text().strip()
+        all_staff = self.db.query(db_mod.Staff).all()
+        if hasattr(self, "lbl_users_summary_stats"):
+            c_mgr = sum(1 for st in all_staff if (st.role or "") == "مدير")
+            c_acc = sum(1 for st in all_staff if (st.role or "") == "محاسب")
+            c_emp = sum(1 for st in all_staff if (st.role or "") == "موظف")
+            c_viw = sum(1 for st in all_staff if (st.role or "") == "مشاهد")
+            self.lbl_users_summary_stats.setText(
+                f"الإجمالي: {len(all_staff)}  |  مدير: {c_mgr}  |  محاسب: {c_acc}  |  موظف: {c_emp}  |  مشاهد: {c_viw}"
+            )
+
         query = self.db.query(db_mod.Staff)
         if search_txt:
-            query = query.filter((db_mod.Staff.name.like(f"%{search_txt}%")) | (db_mod.Staff.phone.like(f"%{search_txt}%")))
+            query = query.filter(
+                (db_mod.Staff.name.like(f"%{search_txt}%"))
+                | (db_mod.Staff.phone.like(f"%{search_txt}%"))
+                | (db_mod.Staff.staff_id_code.like(f"%{search_txt}%"))
+            )
         staff_members = query.order_by(db_mod.Staff.created_at.desc()).all()
         self.table_user_permissions.setRowCount(len(staff_members))
         roles = ["مدير", "محاسب", "موظف", "مشاهد"]
+        current_logged_id = getattr(getattr(self, "logged_in_staff", None), "id", None)
+
         for i, s in enumerate(staff_members):
             item_name = QTableWidgetItem(s.name or "")
             item_name.setData(Qt.ItemDataRole.UserRole, s.id)
@@ -874,6 +919,9 @@ class SettingsMixin:
             btn_delete = QPushButton("حذف")
             btn_delete.setObjectName("DangerBtn")
             btn_delete.setStyleSheet("padding: 4px 10px;")
+            if current_logged_id and s.id == current_logged_id:
+                btn_delete.setEnabled(False)
+                btn_delete.setToolTip("لا يمكنك حذف حسابك المسجل دخوله حالياً")
             btn_delete.clicked.connect(lambda _, sid=s.id: self.delete_staff_from_settings(sid))
 
             actions_lay.addWidget(btn_edit)
@@ -920,6 +968,12 @@ class SettingsMixin:
                     ModernDialog(self, "خطأ", "رقم الموظف الجديد مسجل مسبقاً لموظف آخر").exec()
                     return
 
+            if staff.role == "مدير" and new_role != "مدير":
+                mgr_cnt = self.db.query(db_mod.Staff).filter(db_mod.Staff.role == "مدير").count()
+                if mgr_cnt <= 1:
+                    ModernDialog(self, "تنبيه", "لا يمكن تخفيض صلاحية آخر مدير في النظام.").exec()
+                    return
+
             try:
                 staff.name = new_name
                 staff.phone = new_phone
@@ -928,6 +982,10 @@ class SettingsMixin:
                 if new_pwd:
                     staff.password = security.hash_password(new_pwd)
                 self.db.commit()
+                if getattr(self, "logged_in_staff", None) and self.logged_in_staff.id == staff.id:
+                    self.logged_in_staff = staff
+                    if hasattr(self, "update_logged_in_user"):
+                        self.update_logged_in_user()
                 self.refresh_user_permissions_table()
                 if hasattr(self, 'load_staff_list'):
                     try:
@@ -943,21 +1001,42 @@ class SettingsMixin:
         staff = self.db.get(db_mod.Staff, sid)
         if not staff:
             return
+        if staff.role == "مدير" and role != "مدير":
+            mgr_cnt = self.db.query(db_mod.Staff).filter(db_mod.Staff.role == "مدير").count()
+            if mgr_cnt <= 1:
+                ModernDialog(self, "تنبيه", "لا يمكن تخفيض صلاحية آخر مدير في النظام.").exec()
+                self.refresh_user_permissions_table()
+                return
         staff.role = role
         self.db.commit()
+        if getattr(self, "logged_in_staff", None) and self.logged_in_staff.id == staff.id:
+            self.logged_in_staff = staff
+            if hasattr(self, "update_logged_in_user"):
+                self.update_logged_in_user()
+        self.refresh_user_permissions_table()
 
     def delete_staff_from_settings(self, sid):
-        if ModernDialog(self, "تأكيد", "هل أنت متأكد من حذف هذا الموظف؟", is_confirm=True).exec():
-            staff = self.db.get(db_mod.Staff, sid)
-            if staff:
-                self.db.delete(staff)
-                self.db.commit()
-                self.refresh_user_permissions_table()
-                if hasattr(self, 'load_staff_list'):
-                    try:
-                        self.load_staff_list()
-                    except Exception:
-                        pass
+        current_logged_id = getattr(getattr(self, "logged_in_staff", None), "id", None)
+        if current_logged_id and current_logged_id == sid:
+            ModernDialog(self, "تنبيه", "لا يمكنك حذف حسابك المسجل دخوله حالياً.").exec()
+            return
+        staff = self.db.get(db_mod.Staff, sid)
+        if not staff:
+            return
+        if staff.role == "مدير":
+            mgr_cnt = self.db.query(db_mod.Staff).filter(db_mod.Staff.role == "مدير").count()
+            if mgr_cnt <= 1:
+                ModernDialog(self, "تنبيه", "لا يمكن حذف آخر مدير في النظام.").exec()
+                return
+        if ModernDialog(self, "تأكيد", f"هل أنت متأكد من حذف الموظف ({staff.name})؟", is_confirm=True).exec():
+            self.db.delete(staff)
+            self.db.commit()
+            self.refresh_user_permissions_table()
+            if hasattr(self, 'load_staff_list'):
+                try:
+                    self.load_staff_list()
+                except Exception:
+                    pass
 
     def add_user_from_settings(self):
         dlg = AddStaffDialog(self)

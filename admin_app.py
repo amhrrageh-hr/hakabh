@@ -272,12 +272,54 @@ class AdminApp(QMainWindow, DashboardMixin, SubscribersMixin, SettingsMixin, Cap
             return default
         return str(setting.value).lower() in ("1", "true", "yes", "on")
 
+    ROLE_ALLOWED_SECTIONS = {
+        "مدير": {
+            "الإحصائيات", "المشتركين", "إدارة رأس المال", "إدارة السحوبات",
+            "إدارة الرسائل والتوعية", "الموظفين", "أداة التقارير", "الإعدادات"
+        },
+        "محاسب": {
+            "الإحصائيات", "المشتركين", "إدارة رأس المال", "الموظفين", "أداة التقارير"
+        },
+        "موظف": {
+            "الإحصائيات", "المشتركين"
+        },
+        "مشاهد": {
+            "الإحصائيات", "المشتركين", "أداة التقارير"
+        },
+    }
+
+    def get_current_user_role(self) -> str:
+        if not self.logged_in_staff:
+            return "مدير"
+        return (getattr(self.logged_in_staff, "role", None) or "موظف").strip()
+
+    def is_current_user_manager(self) -> bool:
+        return self.get_current_user_role() == "مدير"
+
+    def is_current_user_viewer(self) -> bool:
+        return self.get_current_user_role() == "مشاهد"
+
+    def has_section_permission(self, section_name: str) -> bool:
+        role = self.get_current_user_role()
+        allowed = self.ROLE_ALLOWED_SECTIONS.get(role, self.ROLE_ALLOWED_SECTIONS["موظف"])
+        return section_name in allowed
+
+    def apply_role_permissions(self):
+        """تطبيق صلاحيات الدور الحالي بإخفاء الأقسام غير المصرح بها من القائمة الجانبية."""
+        if not hasattr(self, "nav_btns"):
+            return
+        for sec_name, btn in self.nav_btns.items():
+            btn.setVisible(self.has_section_permission(sec_name))
+
     def update_logged_in_user(self):
         if hasattr(self, 'lbl_current_user'):
             if self.logged_in_staff:
-                self.lbl_current_user.setText(f"مرحباً، {self.logged_in_staff.name or self.logged_in_staff.staff_id_code}")
+                role_txt = self.get_current_user_role()
+                name_txt = self.logged_in_staff.name or self.logged_in_staff.staff_id_code
+                self.lbl_current_user.setText(f"مرحباً، {name_txt}  ({role_txt})")
             else:
                 self.lbl_current_user.setText("")
+        self.apply_role_permissions()
 
     def update_header_season_selector(self):
         if not hasattr(self, 'combo_header_season') or not self.db:
@@ -559,7 +601,7 @@ class AdminApp(QMainWindow, DashboardMixin, SubscribersMixin, SettingsMixin, Cap
         
         for text, nav_func in nav_items:
             btn = QPushButton(text)
-            btn.clicked.connect(nav_func)
+            btn.clicked.connect(lambda checked=False, sec=text, fn=nav_func: self._guarded_navigate(sec, fn))
             sidebar_layout.addWidget(btn)
             self.nav_btns[text] = btn
 
@@ -1320,8 +1362,17 @@ class AdminApp(QMainWindow, DashboardMixin, SubscribersMixin, SettingsMixin, Cap
 
         ModernDialog(self, "نجاح", f"تم تحديث كلمة المرور للمستخدم ({admin_user.name or admin_user.staff_id_code}) بنجاح.").exec()
 
+    def _guarded_navigate(self, section_name: str, nav_func):
+        if not self.has_section_permission(section_name):
+            ModernDialog(self, "صلاحية غير كافية", f"عذراً، دورك الحالي ({self.get_current_user_role()}) لا يملك صلاحية الدخول إلى قسم ({section_name}).").exec()
+            return
+        nav_func()
+
     def goto_users_permissions_tab(self):
-        """الانتقال لتبويب المستخدمين والصلاحيات."""
+        """الانتقال لتبويب المستخدمين والصلاحيات (للمدير فقط)."""
+        if not self.is_current_user_manager():
+            ModernDialog(self, "صلاحية غير كافية", "إدارة المستخدمين والصلاحيات متاحة للمدير فقط.").exec()
+            return
         self.settings_sidebar.setCurrentRow(0)
         if hasattr(self, 'company_settings_tabs'):
             self.company_settings_tabs.setCurrentIndex(1)
