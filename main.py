@@ -270,10 +270,20 @@ async def _daily_payments_background_task():
         try:
             db = db_mod.SessionLocal()
             logger.info("[DailyPayments] بدء توليد الأقساط اليومية لجميع المشتركين...")
-            accepted_subs = db.query(db_mod.Subscriber).filter(
+            inactive_season_ids = {
+                r[0] for r in db.query(db_mod.Season.id).filter(
+                    func.lower(db_mod.Season.status).in_(["archived", "completed"])
+                ).all() if r[0] is not None
+            }
+            q_acc = db.query(db_mod.Subscriber).filter(
                 db_mod.Subscriber.status == "accepted",
                 db_mod.Subscriber.category != None
-            ).all()
+            )
+            if inactive_season_ids:
+                q_acc = q_acc.filter(
+                    (db_mod.Subscriber.season_id == None) | (~db_mod.Subscriber.season_id.in_(inactive_season_ids))
+                )
+            accepted_subs = q_acc.all()
 
             total_added = 0
             for sub in accepted_subs:
@@ -629,8 +639,15 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
                 request.session.clear()
                 return RedirectResponse(url="/login")
             
-            # جلب الفئات لعرضها في القائمة المنسدلة للموظف
-            categories = db.query(db_mod.Category).all()
+            # جلب فئات ومشتركي الموسم النشط فقط لعرضها في لوحة الموظف/المدير
+            curr_season = db_mod.get_current_season(db)
+            q_staff_cats = db.query(db_mod.Category)
+            q_staff_subs = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.status == "accepted")
+            if curr_season:
+                q_staff_cats = q_staff_cats.filter(db_mod.Category.season_id == curr_season.id)
+                q_staff_subs = q_staff_subs.filter(db_mod.Subscriber.season_id == curr_season.id)
+
+            categories = q_staff_cats.order_by(db_mod.Category.id.asc()).all()
             categories_dict = [
                 {
                     "id": c.id,
@@ -646,8 +663,8 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
             import json
             categories_json = json.dumps(categories_dict)
             
-            # تحميل جميع المشتركين مسبقا وتمريرهم كمتغير JSON
-            subs = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.status == "accepted").all()
+            # تحميل مشتركي الموسم النشط مسبقا وتمريرهم كمتغير JSON
+            subs = q_staff_subs.all()
             subscribers_dict = {}
             for s in subs:
                 cat = s.category or ""
@@ -755,9 +772,12 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
                 "grand": grand_winners[i] if i < len(grand_winners) else None,
             })
 
-        # جلب جوائز هذا المشترك تحديداً
+        # جلب جوائز هذا المشترك تحديداً ضمن نفس الموسم
         today_dt = datetime.datetime.now()
-        all_sub_winnings = db.query(db_mod.Winner).filter(db_mod.Winner.subscriber_number == sub.subscriber_number).order_by(db_mod.Winner.draw_date.desc()).all()
+        q_sub_win = db.query(db_mod.Winner).filter(db_mod.Winner.subscriber_number == sub.subscriber_number)
+        if getattr(sub, "season_id", None):
+            q_sub_win = q_sub_win.filter(db_mod.Winner.season_id == sub.season_id)
+        all_sub_winnings = q_sub_win.order_by(db_mod.Winner.draw_date.desc()).all()
         
         # الجوائز الحديثة التي تم الفوز بها خلال آخر 24 ساعة (تظهر في البانر التنبيهي المؤقت لليوم الأول فقط)
         recent_winnings = []
@@ -1121,6 +1141,14 @@ async def pending_page(request: Request, db: Session = Depends(get_db)):
     if not sub:
         request.session.clear()
         return RedirectResponse(url="/login")
+    if db_mod.is_season_archived(db, getattr(sub, "season_id", None)):
+        active_linked = db_mod.get_linked_subscriber_accounts(db, sub, exclude_archived=True)
+        if active_linked:
+            sub = next((a for a in active_linked if a.status == "accepted"), active_linked[-1])
+            request.session["sub_id"] = int(sub.id)
+        else:
+            request.session.clear()
+            return RedirectResponse(url="/login")
     # إذا تم قبوله بالفعل، وجّهه للوحة التحكم
     if sub.status == "accepted":
         return RedirectResponse(url="/million-hakbah")
@@ -1175,13 +1203,22 @@ def send_sms_notification(phone: str, message: str):
         print(f"[SMS Error]: {str(e)}")
         return False
 
-# مسار لجلب المشتركين التابعين لفئة معينة (يستخدمه الموظف في الواجهة)
+# مسار لجلب المشتركين التابعين لفئة معينة في الموسم النشط (يستخدمه الموظف في الواجهة)
 @app.get("/api/staff/subscribers/{cat_name}")
-async def get_subs_by_category(cat_name: str, db: Session = Depends(get_db)):
-    subs = db.query(db_mod.Subscriber).filter(
+async def get_subs_by_category(cat_name: str, request: Request, db: Session = Depends(get_db)):
+    try:
+        _get_staff_id(request)
+    except PermissionError:
+        return JSONResponse(status_code=401, content={"message": "غير مصرح"})
+
+    curr_season = db_mod.get_current_season(db)
+    q = db.query(db_mod.Subscriber).filter(
         db_mod.Subscriber.category == cat_name,
         db_mod.Subscriber.status == "accepted"
-    ).all()
+    )
+    if curr_season:
+        q = q.filter(db_mod.Subscriber.season_id == curr_season.id)
+    subs = q.all()
     return [{"id": s.id, "number": s.subscriber_number, "name": s.name} for s in subs]
 
 @app.get("/api/staff/subscriber-info/{sub_id}")
@@ -2374,10 +2411,20 @@ async def trigger_daily_payments(request: Request, db: Session = Depends(get_db)
         return JSONResponse(status_code=403, content={"error": "هذه الوظيفة متاحة للمدير فقط"})
 
     try:
-        accepted_subs = db.query(db_mod.Subscriber).filter(
+        inactive_season_ids = {
+            r[0] for r in db.query(db_mod.Season.id).filter(
+                func.lower(db_mod.Season.status).in_(["archived", "completed"])
+            ).all() if r[0] is not None
+        }
+        q_acc = db.query(db_mod.Subscriber).filter(
             db_mod.Subscriber.status == "accepted",
             db_mod.Subscriber.category != None
-        ).all()
+        )
+        if inactive_season_ids:
+            q_acc = q_acc.filter(
+                (db_mod.Subscriber.season_id == None) | (~db_mod.Subscriber.season_id.in_(inactive_season_ids))
+            )
+        accepted_subs = q_acc.all()
         failed = 0
         for sub in accepted_subs:
             try:
