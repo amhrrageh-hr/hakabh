@@ -39,19 +39,27 @@ class QualifiedDrawLoader(QThread):
             bg_db.close()
 
 class ReportsDataLoader(QThread):
-    """يجلب بيانات التقارير (مشتركون، فئات، موظفون) في خيط خلفي لتجنب تجميد الواجهة."""
+    """يجلب بيانات التقارير (مشتركون، فئات، موظفون) حسب الموسم النشط في خيط خلفي لتجنب تجميد الواجهة."""
     data_ready = pyqtSignal(list, list, list)  # (subscribers, categories, staff)
+
+    def __init__(self, season_id=None):
+        super().__init__()
+        self.season_id = season_id
 
     def run(self):
         bg_db = db_mod.SessionLocal()
         try:
+            q_subs = bg_db.query(db_mod.Subscriber)
+            q_cats = bg_db.query(db_mod.Category)
+            if self.season_id and self.season_id != -1:
+                q_subs = q_subs.filter(db_mod.Subscriber.season_id == self.season_id)
+                q_cats = q_cats.filter(db_mod.Category.season_id == self.season_id)
+
             subscribers = [
                 (s.id, s.name, s.phone)
-                for s in bg_db.query(db_mod.Subscriber)
-                .order_by(db_mod.Subscriber.name)
-                .all()
+                for s in q_subs.order_by(db_mod.Subscriber.name).all()
             ]
-            categories = [c.name for c in bg_db.query(db_mod.Category).all()]
+            categories = [c.name for c in q_cats.order_by(db_mod.Category.id.asc()).all()]
             staff = [(st.id, st.name) for st in bg_db.query(db_mod.Staff).all()]
             self.data_ready.emit(subscribers, categories, staff)
         except Exception as e:
@@ -67,14 +75,66 @@ class ReportsMixin:
         s = self.db.query(db_mod.Setting).filter(db_mod.Setting.key == key).first()
         return s.value if s else default
 
-    def init_reports_page(self):
-        page = QWidget(); layout = QVBoxLayout(page); layout.setContentsMargins(40, 40, 40, 40); layout.setSpacing(25)
-        title = QLabel("مركز التقارير المتكاملة"); title.setObjectName("PageTitle"); layout.addWidget(title)
+    def _get_reports_season_id(self):
+        """إرجاع معرف الموسم النشط المحدد حالياً في الشريط العلوي (أو الموسم النشط الافتراضي)."""
+        if hasattr(self, "get_active_season_id"):
+            sid = self.get_active_season_id()
+            if sid:
+                return sid
+        if hasattr(self, "combo_header_season"):
+            sid = self.combo_header_season.currentData()
+            if sid:
+                return sid
+        curr_s = db_mod.get_current_season(self.db)
+        return curr_s.id if curr_s else None
 
-        subtitle = QLabel("جميع التقارير التي تحتاجها للإدارة المالية ومتابعة المشتركين والمراجعة التشغيلية.")
+    def _get_reports_season_label(self, season_id=None) -> str:
+        sid = season_id if season_id is not None else self._get_reports_season_id()
+        if not sid or sid == -1:
+            return "جميع المواسم"
+        s = self.db.get(db_mod.Season, int(sid))
+        return s.name if s else "الموسم الحالي"
+
+    def _update_reports_season_banner(self):
+        if hasattr(self, "lbl_reports_active_season"):
+            s_lbl = self._get_reports_season_label()
+            self.lbl_reports_active_season.setText(f"🏷️ الموسم المحدد حالياً للتقارير: {s_lbl}")
+
+    def refresh_report_categories(self):
+        """تحديث شامل لقوائم التقارير عند تغيير الموسم أو إضافة فئة/مجموعة جديدة."""
+        self._update_reports_season_banner()
+        self.refresh_reports_sub_list()
+
+    def init_reports_page(self):
+        page = QWidget(); layout = QVBoxLayout(page); layout.setContentsMargins(32, 24, 32, 24); layout.setSpacing(18)
+
+        hdr_row = QHBoxLayout()
+        title_box = QVBoxLayout(); title_box.setSpacing(4)
+        title = QLabel("مركز التقارير المتكاملة"); title.setObjectName("PageTitle"); title_box.addWidget(title)
+        subtitle = QLabel("جميع التقارير المالية، المشتركين، السحوبات، التسويات، وعُهد الموظفين حسب الموسم النشط.")
         subtitle.setWordWrap(True)
-        subtitle.setStyleSheet("color: #94a3b8; font-size: 14px;")
-        layout.addWidget(subtitle)
+        subtitle.setStyleSheet("color: #94a3b8; font-size: 13px;")
+        title_box.addWidget(subtitle)
+        hdr_row.addLayout(title_box, 1)
+
+        self.lbl_reports_active_season = QLabel("")
+        self.lbl_reports_active_season.setStyleSheet("""
+            QLabel {
+                background-color: #e0f2fe;
+                color: #0369a1;
+                border: 1.5px solid #7dd3fc;
+                border-radius: 10px;
+                padding: 6px 14px;
+                font-weight: bold;
+                font-size: 13px;
+            }
+        """)
+        hdr_row.addWidget(self.lbl_reports_active_season, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(hdr_row)
+        self._update_reports_season_banner()
+
+        excel_btn_style = "background-color: #059669; color: white; font-weight: bold; padding: 7px 14px; border-radius: 8px;"
+        pdf_btn_style = "background-color: #dc2626; color: white; font-weight: bold; padding: 7px 14px; border-radius: 8px;"
 
         self.reports_tabs = QTabWidget()
         tabs = self.reports_tabs
@@ -84,18 +144,22 @@ class ReportsMixin:
         grid_fin = QGridLayout(); grid_fin.setSpacing(20)
         
         # Financial Summary Card
-        fin_card = QFrame(); fin_card.setObjectName("StatCard"); f_layout = QVBoxLayout(fin_card); f_layout.setSpacing(15)
-        f_title = QLabel("ملخص مالي عام"); f_title.setObjectName("SectionTitle"); f_layout.addWidget(f_title)
-        f_desc = QLabel("تقرير يجمع الإيرادات والمصروفات والأقساط المتبقية في ملف Excel."); f_desc.setWordWrap(True); f_desc.setStyleSheet("color: #94a3b8;")
+        fin_card = QFrame(); fin_card.setObjectName("StatCard"); f_layout = QVBoxLayout(fin_card); f_layout.setSpacing(14)
+        f_title = QLabel("💰 الملخص المالي العام (للموسم النشط)"); f_title.setObjectName("SectionTitle"); f_layout.addWidget(f_title)
+        f_desc = QLabel("تقرير شامل يجمع الإيرادات المحصلة، الجوائز المصروفة فعلياً، المصروفات التشغيلية، صافي السيولة، والمتأخرات."); f_desc.setWordWrap(True); f_desc.setStyleSheet("color: #94a3b8;")
         f_layout.addWidget(f_desc)
-        btn_fin = QPushButton("Excel"); btn_fin.setObjectName("PrimaryBtn"); btn_fin.clicked.connect(self.generate_overall_financial_summary_report)
-        f_layout.addWidget(btn_fin)
+        f_layout.addStretch()
+        fin_btns = QHBoxLayout()
+        btn_fin_ex = QPushButton("📊 تصدير Excel"); btn_fin_ex.setStyleSheet(excel_btn_style); btn_fin_ex.clicked.connect(lambda: self.generate_overall_financial_summary_report("excel"))
+        btn_fin_pdf = QPushButton("📄 تصدير PDF"); btn_fin_pdf.setStyleSheet(pdf_btn_style); btn_fin_pdf.clicked.connect(lambda: self.generate_overall_financial_summary_report("pdf"))
+        fin_btns.addWidget(btn_fin_ex); fin_btns.addWidget(btn_fin_pdf)
+        f_layout.addLayout(fin_btns)
         grid_fin.addWidget(fin_card, 0, 0)
 
         # Custom Payment Report Card
-        cust_card = QFrame(); cust_card.setObjectName("StatCard"); cu_layout = QVBoxLayout(cust_card); cu_layout.setSpacing(15)
-        cu_title = QLabel("التقرير المخصص للأقساط"); cu_title.setObjectName("SectionTitle"); cu_layout.addWidget(cu_title)
-        cu_desc = QLabel("حدد الفئة والحالة والفترة لتوليد تقرير الأقساط المخصص بصيغة Excel."); cu_desc.setWordWrap(True); cu_desc.setStyleSheet("color: #94a3b8;")
+        cust_card = QFrame(); cust_card.setObjectName("StatCard"); cu_layout = QVBoxLayout(cust_card); cu_layout.setSpacing(14)
+        cu_title = QLabel("📅 التقرير المخصص للأقساط"); cu_title.setObjectName("SectionTitle"); cu_layout.addWidget(cu_title)
+        cu_desc = QLabel("حدد الفئة والحالة والفترة لتوليد تقرير الأقساط المخصص للموسم النشط بصيغة Excel."); cu_desc.setWordWrap(True); cu_desc.setStyleSheet("color: #94a3b8;")
         cu_layout.addWidget(cu_desc)
         form = QFormLayout()
         self.rep_date_start = QDateEdit(); self.rep_date_start.setCalendarPopup(True); self.rep_date_start.setDate(QDate.currentDate().addMonths(-1))
@@ -108,14 +172,14 @@ class ReportsMixin:
         form.addRow("الحالة:", self.rep_status)
         form.addRow("الفئة:", self.rep_cat_filter)
         cu_layout.addLayout(form)
-        btn_cust = QPushButton("Excel"); btn_cust.setObjectName("PrimaryBtn"); btn_cust.clicked.connect(self.generate_custom_report)
+        btn_cust = QPushButton("📊 تصدير Excel"); btn_cust.setStyleSheet(excel_btn_style); btn_cust.clicked.connect(self.generate_custom_report)
         cu_layout.addWidget(btn_cust)
         grid_fin.addWidget(cust_card, 0, 1)
 
         # Expense Report Card
-        exp_card = QFrame(); exp_card.setObjectName("StatCard"); exp_layout = QVBoxLayout(exp_card); exp_layout.setSpacing(15)
-        exp_title = QLabel("تقرير المصاريف"); exp_title.setObjectName("SectionTitle"); exp_layout.addWidget(exp_title)
-        exp_desc = QLabel("تصدير مصاريف التشغيل مع فلترة حسب التاريخ والتصنيف."); exp_desc.setWordWrap(True); exp_desc.setStyleSheet("color: #94a3b8;")
+        exp_card = QFrame(); exp_card.setObjectName("StatCard"); exp_layout = QVBoxLayout(exp_card); exp_layout.setSpacing(14)
+        exp_title = QLabel("🧾 تقرير المصاريف التشغيلية"); exp_title.setObjectName("SectionTitle"); exp_layout.addWidget(exp_title)
+        exp_desc = QLabel("تصدير مصاريف التشغيل للموسم النشط مع فلترة حسب التاريخ والتصنيف وإجمالي منسّق."); exp_desc.setWordWrap(True); exp_desc.setStyleSheet("color: #94a3b8;")
         exp_layout.addWidget(exp_desc)
         exp_form = QFormLayout()
         self.exp_rep_date_start = QDateEdit(); self.exp_rep_date_start.setCalendarPopup(True); self.exp_rep_date_start.setDate(QDate.currentDate().addMonths(-1))
@@ -126,7 +190,7 @@ class ReportsMixin:
         exp_form.addRow("إلى تاريخ:", self.exp_rep_date_end)
         exp_form.addRow("التصنيف:", self.exp_rep_exp_cat_filter)
         exp_layout.addLayout(exp_form)
-        btn_exp = QPushButton("Excel"); btn_exp.setObjectName("PrimaryBtn"); btn_exp.clicked.connect(self.generate_expense_summary_report)
+        btn_exp = QPushButton("📊 تصدير Excel"); btn_exp.setStyleSheet(excel_btn_style); btn_exp.clicked.connect(self.generate_expense_summary_report)
         exp_layout.addWidget(btn_exp)
         l_fin.addLayout(grid_fin); l_fin.addWidget(exp_card); l_fin.addStretch()
         tab_fin.setWidget(con_fin)
@@ -137,24 +201,25 @@ class ReportsMixin:
         grid_sub = QGridLayout(); grid_sub.setSpacing(20)
         
         # Subscriber Statement Card
-        sub_card = QFrame(); sub_card.setObjectName("StatCard"); s_layout = QVBoxLayout(sub_card); s_layout.setSpacing(15)
-        s_title = QLabel("كشف حساب مشترك"); s_title.setObjectName("SectionTitle"); s_layout.addWidget(s_title)
-        s_desc = QLabel("اختر مشتركاً لتصدير كشف حسابه بتنسيق Excel أو PDF."); s_desc.setWordWrap(True); s_desc.setStyleSheet("color: #94a3b8;")
+        sub_card = QFrame(); sub_card.setObjectName("StatCard"); s_layout = QVBoxLayout(sub_card); s_layout.setSpacing(14)
+        s_title = QLabel("👤 كشف حساب مشترك"); s_title.setObjectName("SectionTitle"); s_layout.addWidget(s_title)
+        s_desc = QLabel("اختر مشتركاً من الموسم النشط لتصدير كشف حسابه التفصيلي بتنسيق Excel أو PDF."); s_desc.setWordWrap(True); s_desc.setStyleSheet("color: #94a3b8;")
         s_layout.addWidget(s_desc)
         row1 = QHBoxLayout()
         self.rep_sub_cb = QComboBox(); self.rep_sub_cb.setEditable(True); self.rep_sub_cb.setPlaceholderText("اختر أو ابحث عن مشترك...")
         row1.addWidget(self.rep_sub_cb, 1)
         s_layout.addLayout(row1)
+        s_layout.addStretch()
         row1_buttons = QHBoxLayout()
-        btn_sub_ex = QPushButton("Excel"); btn_sub_ex.setObjectName("PrimaryBtn"); btn_sub_ex.clicked.connect(lambda: self.generate_subscriber_report("excel"))
-        btn_sub_pdf = QPushButton("PDF"); btn_sub_pdf.setObjectName("DangerBtn"); btn_sub_pdf.clicked.connect(lambda: self.generate_subscriber_report("pdf"))
+        btn_sub_ex = QPushButton("📊 تصدير Excel"); btn_sub_ex.setStyleSheet(excel_btn_style); btn_sub_ex.clicked.connect(lambda: self.generate_subscriber_report("excel"))
+        btn_sub_pdf = QPushButton("📄 تصدير PDF"); btn_sub_pdf.setStyleSheet(pdf_btn_style); btn_sub_pdf.clicked.connect(lambda: self.generate_subscriber_report("pdf"))
         row1_buttons.addWidget(btn_sub_ex); row1_buttons.addWidget(btn_sub_pdf)
         s_layout.addLayout(row1_buttons)
         grid_sub.addWidget(sub_card, 0, 0)
 
         # Subscriber Contact List Card
         contact_card = QFrame(); contact_card.setObjectName("StatCard"); contact_layout = QVBoxLayout(contact_card); contact_layout.setSpacing(12)
-        contact_title = QLabel("قائمة المشتركين"); contact_title.setObjectName("SectionTitle"); contact_layout.addWidget(contact_title)
+        contact_title = QLabel("📋 قائمة المشتركين"); contact_title.setObjectName("SectionTitle"); contact_layout.addWidget(contact_title)
         contact_desc = QLabel("تصدير قائمة المشتركين مفلترة حسب الموسم والفئة والمجموعة."); contact_desc.setWordWrap(True); contact_desc.setStyleSheet("color: #94a3b8; font-size: 12px;")
         contact_layout.addWidget(contact_desc)
 
@@ -175,18 +240,18 @@ class ReportsMixin:
         contact_layout.addLayout(contact_form)
 
         contact_buttons = QHBoxLayout()
-        btn_contact_excel = QPushButton("Excel"); btn_contact_excel.setObjectName("PrimaryBtn"); btn_contact_excel.clicked.connect(lambda: self.generate_subscriber_contact_list_report("excel"))
-        btn_contact_pdf = QPushButton("PDF"); btn_contact_pdf.setObjectName("PrimaryBtn"); btn_contact_pdf.clicked.connect(lambda: self.generate_subscriber_contact_list_report("pdf"))
+        btn_contact_excel = QPushButton("📊 تصدير Excel"); btn_contact_excel.setStyleSheet(excel_btn_style); btn_contact_excel.clicked.connect(lambda: self.generate_subscriber_contact_list_report("excel"))
+        btn_contact_pdf = QPushButton("📄 تصدير PDF"); btn_contact_pdf.setStyleSheet(pdf_btn_style); btn_contact_pdf.clicked.connect(lambda: self.generate_subscriber_contact_list_report("pdf"))
         contact_buttons.addWidget(btn_contact_excel); contact_buttons.addWidget(btn_contact_pdf)
         contact_layout.addLayout(contact_buttons)
         grid_sub.addWidget(contact_card, 0, 1)
 
         # Category Summary Card
-        cat_card = QFrame(); cat_card.setObjectName("StatCard"); c_layout = QVBoxLayout(cat_card); c_layout.setSpacing(15)
-        c_title = QLabel("ملخص الفئات"); c_title.setObjectName("SectionTitle"); c_layout.addWidget(c_title)
-        c_desc = QLabel("تقرير يوضح عدد المشتركين والمبالغ لكل فئة."); c_desc.setWordWrap(True); c_desc.setStyleSheet("color: #94a3b8;")
+        cat_card = QFrame(); cat_card.setObjectName("StatCard"); c_layout = QVBoxLayout(cat_card); c_layout.setSpacing(14)
+        c_title = QLabel("📊 ملخص الفئات والمجموعات (للموسم النشط)"); c_title.setObjectName("SectionTitle"); c_layout.addWidget(c_title)
+        c_desc = QLabel("تقرير PDF رسمي متعدد الصفحات يوضح لكل فئة/مجموعة: عدد المشتركين، القسط اليومي، إجمالي المحصّل، والمتبقي مع الإجمالي الكلي."); c_desc.setWordWrap(True); c_desc.setStyleSheet("color: #94a3b8;")
         c_layout.addWidget(c_desc)
-        btn_cat = QPushButton("PDF"); btn_cat.setObjectName("PrimaryBtn"); btn_cat.clicked.connect(self.generate_categories_report)
+        btn_cat = QPushButton("📄 تصدير PDF رسمي"); btn_cat.setStyleSheet(pdf_btn_style); btn_cat.clicked.connect(self.generate_categories_report)
         c_layout.addWidget(btn_cat)
         l_sub.addLayout(grid_sub); l_sub.addWidget(cat_card); l_sub.addStretch()
         tab_sub.setWidget(con_sub)
@@ -194,33 +259,49 @@ class ReportsMixin:
 
         # --- Tab 3: تقارير السحوبات ---
         tab_draw = QScrollArea(); tab_draw.setWidgetResizable(True); con_draw = QWidget(); l_draw = QVBoxLayout(con_draw); l_draw.setSpacing(20); l_draw.setContentsMargins(20, 20, 20, 20)
+        grid_draw = QGridLayout(); grid_draw.setSpacing(20)
         
         # Winner Report Card
-        win_card = QFrame(); win_card.setObjectName("StatCard"); w_layout = QVBoxLayout(win_card); w_layout.setSpacing(15)
-        w_title = QLabel("تقرير الفائزين"); w_title.setObjectName("SectionTitle"); w_layout.addWidget(w_title)
-        w_desc = QLabel("سجل كامل بالفائزين يمكن فلترته حسب نوع الجائزة وتصديره."); w_desc.setWordWrap(True); w_desc.setStyleSheet("color: #94a3b8;")
+        win_card = QFrame(); win_card.setObjectName("StatCard"); w_layout = QVBoxLayout(win_card); w_layout.setSpacing(14)
+        w_title = QLabel("🏆 تقرير الفائزين بالسحوبات"); w_title.setObjectName("SectionTitle"); w_layout.addWidget(w_title)
+        w_desc = QLabel("سجل شامل بالفائزين في الموسم النشط مع المبلغ الفعلي المصروف وحالة وتاريخ التسليم."); w_desc.setWordWrap(True); w_desc.setStyleSheet("color: #94a3b8;")
         w_layout.addWidget(w_desc)
         
         row_w = QHBoxLayout()
         row_w.addWidget(QLabel("نوع السحب:"))
         self.rep_win_type = QComboBox()
-        self.rep_win_type.addItems(["الكل", "القرعة الاسبوعية", "الجائزة التحفيزية", "الجائزة الكبرى"])
-        row_w.addWidget(self.rep_win_type)
-        row_w.addStretch()
+        self.rep_win_type.addItems(["الكل", "القرعة الاسبوعية", "الجائزة التحفيزية", "الجائزة الكبرى", "قرعة المستبعدين"])
+        row_w.addWidget(self.rep_win_type, 1)
         w_layout.addLayout(row_w)
+        w_layout.addStretch()
         
-        btn_win = QPushButton("Excel"); btn_win.setObjectName("PrimaryBtn"); btn_win.clicked.connect(self.generate_winners_report)
+        btn_win = QPushButton("📊 تصدير Excel"); btn_win.setStyleSheet(excel_btn_style); btn_win.clicked.connect(self.generate_winners_report)
         w_layout.addWidget(btn_win)
-        l_draw.addWidget(win_card); l_draw.addStretch()
+        grid_draw.addWidget(win_card, 0, 0)
+
+        # Excluded & Financial Settlements Report Card (NEW)
+        ex_settle_card = QFrame(); ex_settle_card.setObjectName("StatCard"); exs_layout = QVBoxLayout(ex_settle_card); exs_layout.setSpacing(14)
+        exs_title = QLabel("⚖️ تقرير المستبعدين والتسويات المالية"); exs_title.setObjectName("SectionTitle"); exs_layout.addWidget(exs_title)
+        exs_desc = QLabel("كشف بالمستبعدين في الموسم النشط، إجمالي ما دفعه كل مستبعد، الفائزين بقرعة المستبعدين، والمبلغ الفعلي المصروف وحالة التسوية."); exs_desc.setWordWrap(True); exs_desc.setStyleSheet("color: #94a3b8;")
+        exs_layout.addWidget(exs_desc)
+        exs_layout.addStretch()
+        exs_btns = QHBoxLayout()
+        btn_exs_ex = QPushButton("📊 تصدير Excel"); btn_exs_ex.setStyleSheet(excel_btn_style); btn_exs_ex.clicked.connect(lambda: self.generate_excluded_settlements_report("excel"))
+        btn_exs_pdf = QPushButton("📄 تصدير PDF"); btn_exs_pdf.setStyleSheet(pdf_btn_style); btn_exs_pdf.clicked.connect(lambda: self.generate_excluded_settlements_report("pdf"))
+        exs_btns.addWidget(btn_exs_ex); exs_btns.addWidget(btn_exs_pdf)
+        exs_layout.addLayout(exs_btns)
+        grid_draw.addWidget(ex_settle_card, 0, 1)
+
+        l_draw.addLayout(grid_draw); l_draw.addStretch()
         tab_draw.setWidget(con_draw)
         tabs.addTab(tab_draw, "السحوبات والجوائز")
 
         # --- Tab 4: تقارير الموظفين ---
         tab_staff = QScrollArea(); tab_staff.setWidgetResizable(True); con_staff = QWidget(); l_staff = QVBoxLayout(con_staff); l_staff.setSpacing(20); l_staff.setContentsMargins(20, 20, 20, 20)
         
-        staff_card = QFrame(); staff_card.setObjectName("StatCard"); st_layout = QVBoxLayout(staff_card); st_layout.setSpacing(15)
-        st_title = QLabel("تقرير عمليات الموظفين"); st_title.setObjectName("SectionTitle"); st_layout.addWidget(st_title)
-        st_desc = QLabel("تصدير تقرير بالأقساط والمبالغ التي قام كل موظف بتحصيلها خلال فترة معينة."); st_desc.setWordWrap(True); st_desc.setStyleSheet("color: #94a3b8;")
+        staff_card = QFrame(); staff_card.setObjectName("StatCard"); st_layout = QVBoxLayout(staff_card); st_layout.setSpacing(14)
+        st_title = QLabel("👥 تقرير تحصيلات وعُهد الموظفين"); st_title.setObjectName("SectionTitle"); st_layout.addWidget(st_title)
+        st_desc = QLabel("تصدير تفصيلي للأقساط المحصّلة في الموسم النشط مع المبالغ المسلّمة (الكلي والجزئي) والمتبقي في عهدة كل موظف."); st_desc.setWordWrap(True); st_desc.setStyleSheet("color: #94a3b8;")
         st_layout.addWidget(st_desc)
         
         st_form = QFormLayout()
@@ -234,7 +315,7 @@ class ReportsMixin:
         st_form.addRow("إلى تاريخ:", self.rep_staff_date_end)
         st_layout.addLayout(st_form)
         
-        btn_staff = QPushButton("Excel"); btn_staff.setObjectName("PrimaryBtn"); btn_staff.clicked.connect(self.generate_staff_report)
+        btn_staff = QPushButton("📊 تصدير Excel"); btn_staff.setStyleSheet(excel_btn_style); btn_staff.clicked.connect(self.generate_staff_report)
         st_layout.addWidget(btn_staff)
         l_staff.addWidget(staff_card); l_staff.addStretch()
         tab_staff.setWidget(con_staff)
@@ -356,11 +437,13 @@ class ReportsMixin:
             self.on_qual_category_changed()
 
     def refresh_reports_sub_list(self):
-        """تحميل بيانات التقارير في خيط خلفي لتجنب تجميد الواجهة."""
+        """تحميل بيانات التقارير حسب الموسم النشط في خيط خلفي لتجنب تجميد الواجهة."""
+        self._update_reports_season_banner()
         # إلغاء أي تحميل سابق لم ينتهِ بعد
         if hasattr(self, '_reports_data_loader') and self._reports_data_loader.isRunning():
             return
-        self._reports_data_loader = ReportsDataLoader()
+        sid = self._get_reports_season_id()
+        self._reports_data_loader = ReportsDataLoader(season_id=sid)
         self._reports_data_loader.data_ready.connect(self._on_reports_data_loaded)
         self._reports_data_loader.start()
 
@@ -711,27 +794,38 @@ class ReportsMixin:
         except Exception as e:
             ModernDialog(self, "خطأ", str(e)).exec()
     def generate_winners_report(self):
-        """Generates an Excel report of all winners."""
+        """تصدير تقرير الفائزين للموسم النشط شاملاً قرعة المستبعدين والمبلغ الفعلي وحالة التسليم."""
         try:
             file_path, _ = QFileDialog.getSaveFileName(self, "حفظ تقرير الفائزين", "winners_report.xlsx", "Excel Files (*.xlsx)")
             if not file_path: return
             
             self.db.expire_all()
+            season_id = self._get_reports_season_id()
+            season_lbl = self._get_reports_season_label(season_id)
+
             query = self.db.query(db_mod.Winner)
+            if season_id and season_id != -1:
+                query = query.filter(db_mod.Winner.season_id == season_id)
             if hasattr(self, 'rep_win_type'):
                 win_filter = self.rep_win_type.currentText()
                 if win_filter != "الكل":
                     query = query.filter(db_mod.Winner.draw_type.contains(win_filter))
             
             winners = query.order_by(db_mod.Winner.draw_date.desc()).all()
-            # جلب بيانات المشتركين الفائزين لربط الاسم والهاتف والفئة
             win_nums = list({w.subscriber_number for w in winners if w.subscriber_number})
             subs_by_num = {}
             if win_nums:
-                for s in self.db.query(db_mod.Subscriber).filter(db_mod.Subscriber.subscriber_number.in_(win_nums)).all():
+                q_s = self.db.query(db_mod.Subscriber).filter(db_mod.Subscriber.subscriber_number.in_(win_nums))
+                if season_id and season_id != -1:
+                    q_s = q_s.filter(db_mod.Subscriber.season_id == season_id)
+                for s in q_s.all():
                     subs_by_num[s.subscriber_number] = s
 
-            cols = ["رقم المشترك الفائز", "اسم المشترك", "رقم الهاتف", "الفئة", "نوع الجائزة", "تاريخ السحب"]
+            cols = [
+                "رقم المشترك الفائز", "اسم المشترك", "رقم الهاتف", "الفئة",
+                "نوع الجائزة", "الدورة", "المبلغ الفعلي المصروف (ر.ي)",
+                "حالة التسليم", "تاريخ السحب", "تاريخ التسليم", "الملاحظات"
+            ]
             data = []
             for w in winners:
                 sub = subs_by_num.get(w.subscriber_number)
@@ -741,7 +835,12 @@ class ReportsMixin:
                     "رقم الهاتف": (sub.phone if sub else "—"),
                     "الفئة": (sub.category if sub else "—"),
                     "نوع الجائزة": w.draw_type or "سحب عام",
-                    "تاريخ السحب": (w.draw_date.strftime("%Y-%m-%d %H:%M") if w.draw_date else "")
+                    "الدورة": (f"الدورة {w.cycle_number}" if w.cycle_number else "—"),
+                    "المبلغ الفعلي المصروف (ر.ي)": float(w.payout_amount or 0.0),
+                    "حالة التسليم": "تم التسليم ✅" if w.is_received else "لم يُسلّم بعد ⏳",
+                    "تاريخ السحب": (w.draw_date.strftime("%Y-%m-%d %H:%M") if w.draw_date else ""),
+                    "تاريخ التسليم": (w.received_date.strftime("%Y-%m-%d %H:%M") if (w.is_received and w.received_date) else "—"),
+                    "الملاحظات": w.payout_note or "—",
                 })
             df = pd.DataFrame(data, columns=cols)
             
@@ -755,21 +854,187 @@ class ReportsMixin:
 
                 setup_excel_header(
                     workbook=workbook, worksheet=worksheet, df=df,
-                    title="تقرير الفائزين بالسحوبات", subtitle=f"إجمالي الفائزين: {len(winners)}",
+                    title="تقرير الفائزين بالسحوبات",
+                    subtitle=f"الموسم: {season_lbl} | إجمالي الفائزين: {len(winners)}",
                     company_name=company_name, company_logo_path=company_logo_path,
                     start_row=8
                 )
+                tot_fmt = workbook.add_format({'bold': True, 'bg_color': '#e8f5e9', 'border': 1, 'num_format': '#,##0.00', 'align': 'center'})
+                tot_lbl_fmt = workbook.add_format({'bold': True, 'bg_color': '#e8f5e9', 'border': 1, 'align': 'right'})
+                tot_row = len(df) + 9
+                total_payouts = float(df["المبلغ الفعلي المصروف (ر.ي)"].sum()) if not df.empty else 0.0
+                worksheet.write(tot_row, 0, "إجمالي المبالغ المصروفة:", tot_lbl_fmt)
+                worksheet.write(tot_row, 6, total_payouts, tot_fmt)
 
             ModernDialog(self, "نجاح", f"تم تصدير التقرير بنجاح إلى:\n{file_path}").exec()
         except Exception as e: ModernDialog(self, "خطأ", str(e)).exec()
+
+    def generate_excluded_settlements_report(self, fmt="excel"):
+        """تقرير المستبعدين والتسويات المالية للموسم النشط (Excel أو PDF)."""
+        try:
+            self.db.expire_all()
+            season_id = self._get_reports_season_id()
+            season_lbl = self._get_reports_season_label(season_id)
+
+            q_ex = self.db.query(db_mod.Subscriber).filter(db_mod.Subscriber.status == "excluded")
+            if season_id and season_id != -1:
+                q_ex = q_ex.filter(db_mod.Subscriber.season_id == season_id)
+            ex_subs = q_ex.order_by(db_mod.Subscriber.category, db_mod.Subscriber.subscriber_number).all()
+
+            if not ex_subs:
+                ModernDialog(self, "تنبيه", f"لا يوجد مشتركون مستبعدون في ({season_lbl}).").exec()
+                return
+
+            ex_ids = [s.id for s in ex_subs]
+            paid_map = dict(
+                self.db.query(db_mod.Payment.subscriber_id, func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+                .filter(db_mod.Payment.subscriber_id.in_(ex_ids), db_mod.Payment.is_paid == True)
+                .group_by(db_mod.Payment.subscriber_id).all()
+            )
+            unpaid_map = dict(
+                self.db.query(db_mod.Payment.subscriber_id, func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+                .filter(db_mod.Payment.subscriber_id.in_(ex_ids), db_mod.Payment.is_paid == False)
+                .group_by(db_mod.Payment.subscriber_id).all()
+            )
+            q_w = self.db.query(db_mod.Winner).filter(db_mod.Winner.draw_type.contains("قرعة المستبعدين"))
+            if season_id and season_id != -1:
+                q_w = q_w.filter(db_mod.Winner.season_id == season_id)
+            win_map = {w.subscriber_number: w for w in q_w.all() if w.subscriber_number}
+
+            cols = [
+                "رقم الحساب", "اسم المشترك", "الهاتف", "الفئة",
+                "إجمالي المدفوع (ر.ي)", "غير المسدد (ر.ي)",
+                "فائز بقرعة المستبعدين", "المبلغ المصروف (ر.ي)", "حالة التسوية"
+            ]
+            rows = []
+            for s in ex_subs:
+                paid = float(paid_map.get(s.id, 0.0) or 0.0)
+                unpaid = float(unpaid_map.get(s.id, 0.0) or 0.0)
+                w = win_map.get(s.subscriber_number)
+                if w:
+                    won_txt = "نعم"
+                    payout = float(w.payout_amount or 0.0)
+                    st_txt = "تمت التسوية ✅" if w.is_received else "بانتظار التسوية ⏳"
+                else:
+                    won_txt = "لا"
+                    payout = 0.0
+                    st_txt = "لم يفز بعد"
+                rows.append({
+                    "رقم الحساب": s.subscriber_number or "-",
+                    "اسم المشترك": s.name or "-",
+                    "الهاتف": s.phone or "-",
+                    "الفئة": s.category or "-",
+                    "إجمالي المدفوع (ر.ي)": paid,
+                    "غير المسدد (ر.ي)": unpaid,
+                    "فائز بقرعة المستبعدين": won_txt,
+                    "المبلغ المصروف (ر.ي)": payout,
+                    "حالة التسوية": st_txt,
+                })
+
+            company_name = self._get_setting("company_name", "هكبة المليون")
+            company_logo_path = self._get_setting("company_logo_path", "")
+
+            if fmt == "excel":
+                file_path, _ = QFileDialog.getSaveFileName(self, "حفظ تقرير المستبعدين والتسويات", "excluded_settlements_report.xlsx", "Excel Files (*.xlsx)")
+                if not file_path: return
+                df = pd.DataFrame(rows, columns=cols)
+                with pd.ExcelWriter(file_path, engine='xlsxwriter') as writer:
+                    df.to_excel(writer, sheet_name='المستبعدون والتسويات', index=False, startrow=8)
+                    wb = writer.book; ws = writer.sheets['المستبعدون والتسويات']
+                    setup_excel_header(
+                        workbook=wb, worksheet=ws, df=df,
+                        title="تقرير المستبعدين والتسويات المالية",
+                        subtitle=f"الموسم: {season_lbl} | إجمالي المستبعدين: {len(rows)}",
+                        company_name=company_name, company_logo_path=company_logo_path,
+                        start_row=8
+                    )
+                    tot_fmt = wb.add_format({'bold': True, 'bg_color': '#fef3c7', 'border': 1, 'num_format': '#,##0.00', 'align': 'center'})
+                    tot_lbl = wb.add_format({'bold': True, 'bg_color': '#fef3c7', 'border': 1, 'align': 'right'})
+                    tr = len(df) + 9
+                    ws.write(tr, 0, "الإجمالي الكلي:", tot_lbl)
+                    ws.write(tr, 4, float(df["إجمالي المدفوع (ر.ي)"].sum()), tot_fmt)
+                    ws.write(tr, 5, float(df["غير المسدد (ر.ي)"].sum()), tot_fmt)
+                    ws.write(tr, 7, float(df["المبلغ المصروف (ر.ي)"].sum()), tot_fmt)
+                ModernDialog(self, "نجاح", f"تم تصدير التقرير بنجاح إلى:\n{file_path}").exec()
+            else:
+                file_path, _ = QFileDialog.getSaveFileName(self, "حفظ تقرير المستبعدين (PDF)", "excluded_settlements_report.pdf", "PDF Files (*.pdf)")
+                if not file_path: return
+                c = canvas.Canvas(file_path, pagesize=A4); W, H = A4; M = 30
+                font_name = register_arabic_font()
+                DARK_GREEN = colors.HexColor("#052109"); GOLD = colors.HexColor("#c9a84c")
+                ROW_ALT = colors.HexColor("#f8fafc"); BORDER_CLR = colors.HexColor("#cbd5e1")
+                company_legal_name = self._get_setting("company_legal_name", "الاسبوعية")
+                company_record = self._get_setting("company_commercial_record", "")
+
+                page_num = 1
+                def _hdr(pno):
+                    draw_pdf_header(
+                        c=c, title="تقرير المستبعدين والتسويات المالية",
+                        subtitle=f"الموسم: {season_lbl} | العدد: {len(rows)}",
+                        page_num=pno, W=W, H=H, M=M, font_name=font_name,
+                        company_name=company_name, company_legal_name=company_legal_name,
+                        company_record=company_record, company_logo_path=company_logo_path
+                    )
+                    yy = H - 150
+                    c.setFillColor(DARK_GREEN); c.rect(M, yy - 22, W - 2*M, 22, fill=1, stroke=0)
+                    c.setFillColor(GOLD); c.setFont(font_name, 8.5)
+                    hdrs = ["الحالة", "المصروف", "المدفوع", "الفئة", "المشترك", "الرقم"]
+                    xs = [M + 45, M + 125, M + 205, M + 305, M + 425, W - M - 25]
+                    for hx, htxt in zip(xs, hdrs):
+                        c.drawCentredString(hx, yy - 15, reshape_text(htxt))
+                    return yy - 22, xs
+
+                y, xs = _hdr(page_num)
+                tot_paid = 0.0; tot_pay = 0.0
+                for idx_r, r in enumerate(rows):
+                    if y < 60:
+                        c.showPage(); page_num += 1; y, xs = _hdr(page_num)
+                    c.setFillColor(colors.white if idx_r % 2 == 0 else ROW_ALT)
+                    c.setStrokeColor(BORDER_CLR); c.setLineWidth(0.35)
+                    c.rect(M, y - 20, W - 2*M, 20, fill=1, stroke=1)
+                    c.setFillColor(colors.black); c.setFont(font_name, 8)
+                    vals = [
+                        r["حالة التسوية"].replace("✅", "").replace("⏳", "").strip(),
+                        f"{r['المبلغ المصروف (ر.ي)']:,.0f}",
+                        f"{r['إجمالي المدفوع (ر.ي)']:,.0f}",
+                        str(r["الفئة"])[:22],
+                        str(r["اسم المشترك"])[:22],
+                        str(r["رقم الحساب"]),
+                    ]
+                    for vx, vtxt in zip(xs, vals):
+                        c.drawCentredString(vx, y - 14, reshape_text(vtxt))
+                    tot_paid += r["إجمالي المدفوع (ر.ي)"]
+                    tot_pay += r["المبلغ المصروف (ر.ي)"]
+                    y -= 20
+
+                if y < 55:
+                    c.showPage(); page_num += 1; y, xs = _hdr(page_num)
+                c.setFillColor(colors.HexColor("#fef3c7")); c.rect(M, y - 22, W - 2*M, 22, fill=1, stroke=1)
+                c.setFillColor(DARK_GREEN); c.setFont(font_name, 9)
+                c.drawCentredString(xs[1], y - 15, f"{tot_pay:,.0f}")
+                c.drawCentredString(xs[2], y - 15, f"{tot_paid:,.0f}")
+                c.drawCentredString(xs[4], y - 15, reshape_text("الإجمالي الكلي"))
+                c.save()
+                ModernDialog(self, "نجاح", f"تم تصدير التقرير بنجاح إلى:\n{file_path}").exec()
+        except Exception as e:
+            ModernDialog(self, "خطأ", str(e)).exec()
+
     def generate_categories_report(self):
-        """Generates a PDF summary report of categories."""
+        """تقرير PDF رسمي متعدد الصفحات لملخص الفئات والمجموعات في الموسم النشط."""
         try:
             file_path, _ = QFileDialog.getSaveFileName(self, "حفظ ملخص الفئات (PDF)", "categories_summary.pdf", "PDF Files (*.pdf)")
             if not file_path: return
 
+            season_id = self._get_reports_season_id()
+            season_lbl = self._get_reports_season_label(season_id)
+
+            q_cats = self.db.query(db_mod.Category)
+            if season_id and season_id != -1:
+                q_cats = q_cats.filter(db_mod.Category.season_id == season_id)
+            cats = q_cats.order_by(db_mod.Category.id.asc()).all()
+
             c = canvas.Canvas(file_path, pagesize=A4); width, height = A4
-            M = 36
+            M = 34
             font_name = register_arabic_font()
             
             GOLD       = colors.HexColor("#c9a84c")
@@ -783,52 +1048,84 @@ class ReportsMixin:
             company_record = self._get_setting("company_commercial_record", "")
             company_logo_path = self._get_setting("company_logo_path", "")
 
-            draw_pdf_header(
-                c=c, title="ملخص الفئات والمبالغ", subtitle="", page_num=1,
-                W=width, H=height, M=M, font_name=font_name,
-                company_name=company_name, company_legal_name=company_legal_name,
-                company_record=company_record, company_logo_path=company_logo_path
-            )
-            
-            y = height - 155
-
-            cats = self.db.query(db_mod.Category).all()
             if not cats:
-                c.setFillColor(colors.black)
-                c.setFont(font_name, 12)
-                c.drawCentredString(width / 2, y, reshape_text("لا توجد فئات مسجلة في النظام."))
+                draw_pdf_header(
+                    c=c, title="ملخص الفئات والمبالغ", subtitle=f"الموسم: {season_lbl}", page_num=1,
+                    W=width, H=height, M=M, font_name=font_name,
+                    company_name=company_name, company_legal_name=company_legal_name,
+                    company_record=company_record, company_logo_path=company_logo_path
+                )
+                c.setFillColor(colors.black); c.setFont(font_name, 12)
+                c.drawCentredString(width / 2, height - 180, reshape_text("لا توجد فئات مسجلة في هذا الموسم."))
                 c.save()
-                ModernDialog(self, "تنبيه", "لا توجد فئات مسجلة، لم يتم إنشاء التقرير.").exec()
+                ModernDialog(self, "تنبيه", "لا توجد فئات مسجلة في هذا الموسم.").exec()
                 return
 
             ROW_H = 22
-            col_x = [M + 10, M + 180, M + 310, M + 420]
-            headers = ["اسم الفئة", "مبلغ القسط", "عدد المشتركين", "إجمالي المبالغ"]
+            col_centers = [M + 55, M + 150, M + 240, M + 325, width - M - 85]
+            headers = ["المتبقي (ر.ي)", "المحصّل (ر.ي)", "المشتركين", "القسط اليومي", "اسم الفئة / المجموعة"]
 
-            c.setFillColor(DARK_GREEN)
-            c.rect(M, y - ROW_H, width - 2*M, ROW_H, fill=1, stroke=0)
-            c.setFillColor(GOLD)
-            c.setFont(font_name, 10)
-            for i, h in enumerate(headers):
-                c.drawString(col_x[i], y - 15, reshape_text(h))
-            y -= ROW_H
+            page_num = 1
+            def _draw_cat_page_header(pno):
+                draw_pdf_header(
+                    c=c, title="ملخص الفئات والمجموعات", subtitle=f"الموسم: {season_lbl}", page_num=pno,
+                    W=width, H=height, M=M, font_name=font_name,
+                    company_name=company_name, company_legal_name=company_legal_name,
+                    company_record=company_record, company_logo_path=company_logo_path
+                )
+                yy = height - 155
+                c.setFillColor(DARK_GREEN)
+                c.rect(M, yy - ROW_H, width - 2*M, ROW_H, fill=1, stroke=0)
+                c.setFillColor(GOLD)
+                c.setFont(font_name, 9.5)
+                for cx, h in zip(col_centers, headers):
+                    c.drawCentredString(cx, yy - 15, reshape_text(h))
+                return yy - ROW_H
+
+            y = _draw_cat_page_header(page_num)
+            sum_subs = 0; sum_paid = 0.0; sum_unpaid = 0.0
 
             for idx, cat in enumerate(cats):
-                count = self.db.query(db_mod.Subscriber).filter(db_mod.Subscriber.category == cat.name).count()
-                total = count * (cat.amount or 0)
+                if y < 65:
+                    c.showPage(); page_num += 1
+                    y = _draw_cat_page_header(page_num)
+
+                q_sub = self.db.query(db_mod.Subscriber.id).filter(db_mod.Subscriber.category == cat.name)
+                if season_id and season_id != -1:
+                    q_sub = q_sub.filter(db_mod.Subscriber.season_id == season_id)
+                sub_ids_cat = [r[0] for r in q_sub.all()]
+                count = len(sub_ids_cat)
+                paid_cat = 0.0; unpaid_cat = 0.0
+                if sub_ids_cat:
+                    paid_cat = float(
+                        self.db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+                        .filter(db_mod.Payment.subscriber_id.in_(sub_ids_cat), db_mod.Payment.is_paid == True).scalar() or 0.0
+                    )
+                    unpaid_cat = float(
+                        self.db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+                        .filter(db_mod.Payment.subscriber_id.in_(sub_ids_cat), db_mod.Payment.is_paid == False).scalar() or 0.0
+                    )
+                sum_subs += count; sum_paid += paid_cat; sum_unpaid += unpaid_cat
+
                 row_color = ROW_EVEN if idx % 2 == 0 else ROW_ALT
-                c.setFillColor(row_color)
-                c.setStrokeColor(BORDER_CLR)
-                c.setLineWidth(0.4)
+                c.setFillColor(row_color); c.setStrokeColor(BORDER_CLR); c.setLineWidth(0.4)
                 c.rect(M, y - ROW_H, width - 2*M, ROW_H, fill=1, stroke=1)
 
-                c.setFillColor(colors.black)
-                c.setFont(font_name, 10)
-                c.drawString(col_x[0], y - 15, reshape_text(cat.name or "-"))
-                c.drawString(col_x[1], y - 15, f"{(cat.amount or 0):,.2f}")
-                c.drawString(col_x[2], y - 15, str(count))
-                c.drawString(col_x[3], y - 15, f"{total:,.2f}")
+                c.setFillColor(colors.black); c.setFont(font_name, 9)
+                vals = [f"{unpaid_cat:,.0f}", f"{paid_cat:,.0f}", str(count), f"{(cat.amount or 0):,.0f}", cat.name or "-"]
+                for cx, v in zip(col_centers, vals):
+                    c.drawCentredString(cx, y - 15, reshape_text(v))
                 y -= ROW_H
+
+            # صف الإجمالي الكلي
+            if y < 55:
+                c.showPage(); page_num += 1
+                y = _draw_cat_page_header(page_num)
+            c.setFillColor(colors.HexColor("#dcfce7")); c.setStrokeColor(DARK_GREEN); c.setLineWidth(0.8)
+            c.rect(M, y - ROW_H, width - 2*M, ROW_H, fill=1, stroke=1)
+            c.setFillColor(DARK_GREEN); c.setFont(font_name, 9.5)
+            for cx, v in zip(col_centers, [f"{sum_unpaid:,.0f}", f"{sum_paid:,.0f}", str(sum_subs), "—", "الإجمالي الكلي"]):
+                c.drawCentredString(cx, y - 15, reshape_text(v))
 
             c.save()
             ModernDialog(self, "نجاح", f"تم تصدير التقرير بنجاح إلى:\n{file_path}").exec()
@@ -839,16 +1136,19 @@ class ReportsMixin:
             end_date = datetime.datetime.combine(self.rep_date_end.date().toPyDate(), datetime.time.max)
             status = self.rep_status.currentText()
             cat_name = self.rep_cat_filter.currentData()
+            season_id = self._get_reports_season_id()
+            season_lbl = self._get_reports_season_label(season_id)
 
             from sqlalchemy.orm import aliased
             sub_alias = aliased(db_mod.Subscriber)
 
-            # استعلام واحد مع outerjoin باستخدام alias لتجنب تكرار الجدول
             query = (
                 self.db.query(db_mod.Payment, sub_alias.name.label('sub_name'), sub_alias.category.label('sub_cat'))
                 .outerjoin(sub_alias, db_mod.Payment.subscriber_id == sub_alias.id)
                 .filter(db_mod.Payment.due_date.between(start_date, end_date))
             )
+            if season_id and season_id != -1:
+                query = query.filter(sub_alias.season_id == season_id)
             if status == "مدفوع":
                 query = query.filter(db_mod.Payment.is_paid == True)
             elif status == "غير مدفوع":
@@ -869,14 +1169,15 @@ class ReportsMixin:
                 data.append({
                     "المشترك": sub_name,
                     "الفئة": sub_cat,
+                    "الدورة": p.cycle_number or 1,
+                    "القسط": p.installment_number or "-",
                     "التاريخ": (p.due_date.strftime("%Y-%m-%d") if p.due_date else "-"),
-                    "المبلغ": p.amount,
-                    "القسط": p.installment_number,
+                    "المبلغ (ر.ي)": float(p.amount or 0.0),
                     "الحالة": "مدفوع" if p.is_paid else "غير مدفوع",
                     "الملاحظة": p.note or "-"
                 })
 
-            cols = ["المشترك", "الفئة", "التاريخ", "المبلغ", "القسط", "الحالة", "الملاحظة"]
+            cols = ["المشترك", "الفئة", "الدورة", "القسط", "التاريخ", "المبلغ (ر.ي)", "الحالة", "الملاحظة"]
             df = pd.DataFrame(data, columns=cols)
             file_path, _ = QFileDialog.getSaveFileName(self, "حفظ تقرير الأقساط", "custom_payments_report.xlsx", "Excel Files (*.xlsx)")
             if not file_path:
@@ -892,58 +1193,103 @@ class ReportsMixin:
 
                 setup_excel_header(
                     workbook=workbook, worksheet=worksheet, df=df,
-                    title="التقرير المخصص للأقساط", subtitle=f"الفترة: {start_date.strftime('%Y-%m-%d')} إلى {end_date.strftime('%Y-%m-%d')}",
+                    title="التقرير المخصص للأقساط",
+                    subtitle=f"الموسم: {season_lbl} | الفترة: {start_date.strftime('%Y-%m-%d')} إلى {end_date.strftime('%Y-%m-%d')}",
                     company_name=company_name, company_logo_path=company_logo_path,
                     start_row=8
                 )
+                tot_fmt = workbook.add_format({'bold': True, 'bg_color': '#e8f5e9', 'border': 1, 'num_format': '#,##0.00', 'align': 'center'})
+                tot_lbl = workbook.add_format({'bold': True, 'bg_color': '#e8f5e9', 'border': 1, 'align': 'right'})
+                tr = len(df) + 9
+                worksheet.write(tr, 0, "الإجمالي الكلي:", tot_lbl)
+                worksheet.write(tr, 5, float(df["المبلغ (ر.ي)"].sum()) if not df.empty else 0.0, tot_fmt)
             ModernDialog(self, "نجاح", f"تم تصدير التقرير بنجاح إلى:\n{file_path}").exec()
         except Exception as e:
             ModernDialog(self, "خطأ", str(e)).exec()
-    def generate_overall_financial_summary_report(self):
-        """Generates an Excel report summarizing overall financial stats."""
+
+    def generate_overall_financial_summary_report(self, fmt="excel"):
+        """تقرير الملخص المالي العام للموسم النشط (Excel أو PDF) شاملاً الجوائز المصروفة وصافي السيولة."""
         try:
+            season_id = self._get_reports_season_id()
+            season_lbl = self._get_reports_season_label(season_id)
+
+            q_pay = self.db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0.0)).join(
+                db_mod.Subscriber, db_mod.Payment.subscriber_id == db_mod.Subscriber.id
+            )
+            q_exp = self.db.query(func.coalesce(func.sum(db_mod.Expense.amount), 0.0))
+            q_win = self.db.query(func.coalesce(func.sum(db_mod.Winner.payout_amount), 0.0)).filter(
+                db_mod.Winner.is_received == True
+            )
+
+            if season_id and season_id != -1:
+                q_pay = q_pay.filter(db_mod.Subscriber.season_id == season_id)
+                q_exp = q_exp.filter(db_mod.Expense.season_id == season_id)
+                q_win = q_win.filter(db_mod.Winner.season_id == season_id)
+
+            total_expected = float(q_pay.scalar() or 0.0)
+            total_collected = float(q_pay.filter(db_mod.Payment.is_paid == True).scalar() or 0.0)
+            total_remaining = float(q_pay.filter(db_mod.Payment.is_paid == False).scalar() or 0.0)
+            total_payouts = float(q_win.scalar() or 0.0)
+            total_expenses = float(q_exp.scalar() or 0.0)
+            net_cash = total_collected - total_payouts - total_expenses
+
+            rows_data = [
+                ("إجمالي الأقساط المسجلة (المتوقع)", total_expected),
+                ("إجمالي المبالغ المحصّلة (الإيرادات)", total_collected),
+                ("إجمالي الجوائز والتسويات المصروفة فعلياً", total_payouts),
+                ("إجمالي النفقات التشغيلية (المصاريف)", total_expenses),
+                ("صافي السيولة المتاحة (المحصّل − الجوائز − المصاريف)", net_cash),
+                ("إجمالي الأقساط غير المسددة (المتأخرات)", total_remaining),
+            ]
+            company_name = self._get_setting("company_name", "هكبة المليون")
+            company_logo_path = self._get_setting("company_logo_path", "")
+
+            if fmt == "pdf":
+                file_path, _ = QFileDialog.getSaveFileName(self, "حفظ الملخص المالي العام (PDF)", "overall_financial_summary.pdf", "PDF Files (*.pdf)")
+                if not file_path: return
+                c = canvas.Canvas(file_path, pagesize=A4); W, H = A4; M = 40
+                font_name = register_arabic_font()
+                DARK_GREEN = colors.HexColor("#052109"); GOLD = colors.HexColor("#c9a84c")
+                draw_pdf_header(
+                    c=c, title="الملخص المالي العام", subtitle=f"الموسم: {season_lbl}", page_num=1,
+                    W=W, H=H, M=M, font_name=font_name,
+                    company_name=company_name,
+                    company_legal_name=self._get_setting("company_legal_name", "الاسبوعية"),
+                    company_record=self._get_setting("company_commercial_record", ""),
+                    company_logo_path=company_logo_path
+                )
+                y = H - 160; row_h = 28
+                c.setFillColor(DARK_GREEN); c.rect(M, y - row_h, W - 2*M, row_h, fill=1, stroke=0)
+                c.setFillColor(GOLD); c.setFont(font_name, 11)
+                c.drawCentredString(M + 95, y - 18, reshape_text("المبلغ (ر.ي)"))
+                c.drawRightString(W - M - 15, y - 18, reshape_text("البيان المالي"))
+                y -= row_h
+                for idx_f, (lbl, val) in enumerate(rows_data):
+                    bg = colors.HexColor("#dcfce7") if idx_f == 4 else (colors.white if idx_f % 2 == 0 else colors.HexColor("#f8fafc"))
+                    c.setFillColor(bg); c.setStrokeColor(colors.HexColor("#cbd5e1")); c.setLineWidth(0.5)
+                    c.rect(M, y - row_h, W - 2*M, row_h, fill=1, stroke=1)
+                    c.setFillColor(DARK_GREEN if idx_f == 4 else colors.black); c.setFont(font_name, 10.5)
+                    c.drawCentredString(M + 95, y - 18, f"{val:,.2f}")
+                    c.drawRightString(W - M - 15, y - 18, reshape_text(lbl))
+                    y -= row_h
+                c.save()
+                ModernDialog(self, "نجاح", f"تم تصدير التقرير بنجاح إلى:\n{file_path}").exec()
+                return
+
             file_path, _ = QFileDialog.getSaveFileName(self, "حفظ ملخص مالي عام", "overall_financial_summary.xlsx", "Excel Files (*.xlsx)")
             if not file_path: return
-
-            total_expected = self.db.query(func.sum(db_mod.Payment.amount)).scalar() or 0
-            total_collected = self.db.query(func.sum(db_mod.Payment.amount)).filter(db_mod.Payment.is_paid == True).scalar() or 0
-            total_remaining = self.db.query(func.sum(db_mod.Payment.amount)).filter(db_mod.Payment.is_paid == False).scalar() or 0
-            total_expenses = self.db.query(func.sum(db_mod.Expense.amount)).scalar() or 0
-            net_cash = total_collected - total_expenses
-
-            data = {
-                "البيان": [
-                    "إجمالي رأس المال المتوقع",
-                    "المبالغ المحصلة (الإيرادات)",
-                    "النفقات التشغيلية (المصاريف)",
-                    "صافي السيولة النقدية",
-                    "الأقساط غير المسددة (المتأخرات)"
-                ],
-                "المبلغ (ر.ي)": [
-                    total_expected,
-                    total_collected,
-                    total_expenses,
-                    net_cash,
-                    total_remaining
-                ]
-            }
-            df = pd.DataFrame(data)
+            df = pd.DataFrame(rows_data, columns=["البيان", "المبلغ (ر.ي)"])
 
             with pd.ExcelWriter(file_path, engine='xlsxwriter') as writer:
                 df.to_excel(writer, sheet_name='ملخص مالي', index=False, startrow=8)
                 workbook = writer.book
                 worksheet = writer.sheets['ملخص مالي']
-                
-                company_name = self._get_setting("company_name", "هكبة المليون")
-                company_logo_path = self._get_setting("company_logo_path", "")
-
                 setup_excel_header(
                     workbook=workbook, worksheet=worksheet, df=df,
-                    title="الملخص المالي العام", subtitle="",
+                    title="الملخص المالي العام", subtitle=f"الموسم: {season_lbl}",
                     company_name=company_name, company_logo_path=company_logo_path,
                     start_row=8
                 )
-
             ModernDialog(self, "نجاح", f"تم تصدير التقرير بنجاح إلى:\n{file_path}").exec()
         except Exception as e:
             ModernDialog(self, "خطأ", str(e)).exec()
@@ -1124,13 +1470,17 @@ class ReportsMixin:
         except Exception as e:
             ModernDialog(self, "خطأ", str(e)).exec()
     def generate_expense_summary_report(self):
-        """Generates an Excel report of expenses, with date and category filters."""
+        """تصدير تقرير المصاريف التشغيلية للموسم النشط مع فلترة التاريخ والتصنيف."""
         try:
             start_date = datetime.datetime.combine(self.exp_rep_date_start.date().toPyDate(), datetime.time.min)
             end_date = datetime.datetime.combine(self.exp_rep_date_end.date().toPyDate(), datetime.time.max)
             expense_category = self.exp_rep_exp_cat_filter.currentText()
+            season_id = self._get_reports_season_id()
+            season_lbl = self._get_reports_season_label(season_id)
 
             query = self.db.query(db_mod.Expense).filter(db_mod.Expense.date.between(start_date, end_date))
+            if season_id and season_id != -1:
+                query = query.filter(db_mod.Expense.season_id == season_id)
 
             if expense_category != "الكل":
                 query = query.filter(db_mod.Expense.category == expense_category)
@@ -1141,9 +1491,9 @@ class ReportsMixin:
             for e in expenses:
                 data.append({
                     "البيان / الوصف": e.title,
-                    "المبلغ (ر.ي)": e.amount,
+                    "المبلغ (ر.ي)": float(e.amount or 0.0),
                     "التصنيف": e.category or "-",
-                    "التاريخ والوقت": e.date.strftime("%Y-%m-%d %H:%M"),
+                    "التاريخ والوقت": e.date.strftime("%Y-%m-%d %H:%M") if e.date else "-",
                     "الملاحظات": e.note or "-"
                 })
             
@@ -1160,7 +1510,7 @@ class ReportsMixin:
                 company_name = self._get_setting("company_name", "هكبة المليون")
                 company_logo_path = self._get_setting("company_logo_path", "")
 
-                subtitle = f"من: {start_date.strftime('%Y-%m-%d')} إلى: {end_date.strftime('%Y-%m-%d')}"
+                subtitle = f"الموسم: {season_lbl} | من: {start_date.strftime('%Y-%m-%d')} إلى: {end_date.strftime('%Y-%m-%d')}"
                 if expense_category != "الكل": subtitle += f" | التصنيف: {expense_category}"
 
                 setup_excel_header(
@@ -1170,9 +1520,11 @@ class ReportsMixin:
                     start_row=8
                 )
                 
-                total_amount = df["المبلغ (ر.ي)"].sum() if not df.empty else 0
-                worksheet.write(len(df) + 9, 0, "الإجمالي الكلي:")
-                worksheet.write(len(df) + 9, 1, total_amount)
+                tot_fmt = workbook.add_format({'bold': True, 'bg_color': '#fee2e2', 'border': 1, 'num_format': '#,##0.00', 'align': 'center'})
+                tot_lbl = workbook.add_format({'bold': True, 'bg_color': '#fee2e2', 'border': 1, 'align': 'right'})
+                total_amount = float(df["المبلغ (ر.ي)"].sum()) if not df.empty else 0.0
+                worksheet.write(len(df) + 9, 0, "الإجمالي الكلي:", tot_lbl)
+                worksheet.write(len(df) + 9, 1, total_amount, tot_fmt)
 
             ModernDialog(self, "نجاح", f"تم تصدير التقرير بنجاح إلى:\n{file_path}").exec()
         except Exception as e:
@@ -1272,17 +1624,22 @@ class ReportsMixin:
             except Exception as e: ModernDialog(self, "خطأ", str(e)).exec()
             
     def generate_staff_report(self):
-        """Generates an Excel report of staff activity (payments collected)."""
+        """تقرير تحصيلات وعُهد الموظفين للموسم النشط شاملاً التسليم الجزئي والمتبقي في العهدة."""
         try:
             start_date = datetime.datetime.combine(self.rep_staff_date_start.date().toPyDate(), datetime.time.min)
             end_date = datetime.datetime.combine(self.rep_staff_date_end.date().toPyDate(), datetime.time.max)
             staff_id = self.rep_staff_cb.currentData()
+            season_id = self._get_reports_season_id()
+            season_lbl = self._get_reports_season_label(season_id)
 
-            query = self.db.query(db_mod.Payment).filter(
+            query = self.db.query(db_mod.Payment).join(
+                db_mod.Subscriber, db_mod.Payment.subscriber_id == db_mod.Subscriber.id
+            ).filter(
                 db_mod.Payment.paid_date.between(start_date, end_date),
                 db_mod.Payment.is_paid == True
             )
-
+            if season_id and season_id != -1:
+                query = query.filter(db_mod.Subscriber.season_id == season_id)
             if staff_id:
                 query = query.filter(db_mod.Payment.staff_id == staff_id)
             
@@ -1297,17 +1654,36 @@ class ReportsMixin:
             for p in payments:
                 staff = staff_map.get(p.staff_id)
                 sub = sub_map.get(p.subscriber_id)
+                amt = float(p.amount or 0.0)
+                if p.is_staff_settled:
+                    settled = amt
+                else:
+                    settled = min(amt, max(0.0, float(getattr(p, "staff_settled_amount", 0.0) or 0.0)))
+                remaining = max(0.0, amt - settled)
+                if remaining <= 0.01:
+                    st_txt = "مسلّم بالكامل ✅"
+                elif settled > 0.01:
+                    st_txt = "تسليم جزئي 🟡"
+                else:
+                    st_txt = "غير مسلّم ⏳"
                 
                 data.append({
-                    "الموظف المحصل": staff.name if staff else "غير محدد",
+                    "الموظف المحصل": staff.name if staff else "الإدارة / غير محدد",
                     "المشترك": sub.name if sub else "غير محدد",
-                    "رقم القسط": p.installment_number,
-                    "المبلغ (ر.ي)": p.amount,
+                    "الفئة": (sub.category if sub else "-"),
+                    "الدورة / القسط": f"د{p.cycle_number or 1} / ق{p.installment_number or '-'}",
+                    "المبلغ المحصّل (ر.ي)": amt,
+                    "المسلّم للإدارة (ر.ي)": settled,
+                    "المتبقي في العهدة (ر.ي)": remaining,
                     "تاريخ التحصيل": p.paid_date.strftime("%Y-%m-%d %H:%M") if p.paid_date else "-",
-                    "حالة التسوية": "تمت التسوية" if p.is_staff_settled else "غير مسوى"
+                    "حالة التسليم": st_txt,
                 })
             
-            cols = ["الموظف المحصل", "المشترك", "رقم القسط", "المبلغ (ر.ي)", "تاريخ التحصيل", "حالة التسوية"]
+            cols = [
+                "الموظف المحصل", "المشترك", "الفئة", "الدورة / القسط",
+                "المبلغ المحصّل (ر.ي)", "المسلّم للإدارة (ر.ي)", "المتبقي في العهدة (ر.ي)",
+                "تاريخ التحصيل", "حالة التسليم"
+            ]
             df = pd.DataFrame(data, columns=cols)
             file_path, _ = QFileDialog.getSaveFileName(self, "حفظ تقرير الموظفين", "staff_report.xlsx", "Excel Files (*.xlsx)")
             if not file_path: return
@@ -1322,15 +1698,19 @@ class ReportsMixin:
 
                 setup_excel_header(
                     workbook=workbook, worksheet=worksheet, df=df,
-                    title="تقرير عمليات الموظفين", subtitle=f"الفترة: {start_date.strftime('%Y-%m-%d')} إلى {end_date.strftime('%Y-%m-%d')}",
+                    title="تقرير تحصيلات وعُهد الموظفين",
+                    subtitle=f"الموسم: {season_lbl} | الفترة: {start_date.strftime('%Y-%m-%d')} إلى {end_date.strftime('%Y-%m-%d')}",
                     company_name=company_name, company_logo_path=company_logo_path,
                     start_row=8
                 )
                 
-                # Add summary
-                total_collected = df["المبلغ (ر.ي)"].sum() if not df.empty else 0
-                worksheet.write(len(df) + 9, 0, "إجمالي التحصيلات:")
-                worksheet.write(len(df) + 9, 3, total_collected)
+                tot_fmt = workbook.add_format({'bold': True, 'bg_color': '#e0f2fe', 'border': 1, 'num_format': '#,##0.00', 'align': 'center'})
+                tot_lbl = workbook.add_format({'bold': True, 'bg_color': '#e0f2fe', 'border': 1, 'align': 'right'})
+                tr = len(df) + 9
+                worksheet.write(tr, 0, "الإجمالي الكلي:", tot_lbl)
+                worksheet.write(tr, 4, float(df["المبلغ المحصّل (ر.ي)"].sum()) if not df.empty else 0.0, tot_fmt)
+                worksheet.write(tr, 5, float(df["المسلّم للإدارة (ر.ي)"].sum()) if not df.empty else 0.0, tot_fmt)
+                worksheet.write(tr, 6, float(df["المتبقي في العهدة (ر.ي)"].sum()) if not df.empty else 0.0, tot_fmt)
 
             ModernDialog(self, "نجاح", f"تم تصدير التقرير بنجاح إلى:\n{file_path}").exec()
         except Exception as e:
@@ -1374,7 +1754,10 @@ class ReportsMixin:
         sel_cycle = self.rep_qual_cycle.currentData() if hasattr(self, 'rep_qual_cycle') else "auto"
         search_txt = self.rep_qual_search.text().strip().lower() if hasattr(self, 'rep_qual_search') else ""
         
+        season_id = self._get_reports_season_id()
         query = active_db.query(db_mod.Subscriber).filter(db_mod.Subscriber.status == "accepted")
+        if season_id and season_id != -1:
+            query = query.filter(db_mod.Subscriber.season_id == season_id)
         if sel_cat:
             query = query.filter(db_mod.Subscriber.category == sel_cat)
             
@@ -1389,15 +1772,19 @@ class ReportsMixin:
         # 1. جلب الحالات المالية دفعة واحدة
         fin_status_map = db_mod.calculate_financial_status_batch(all_subs, active_db)
 
-        # 2. جلب جميع الفئات كقاموس في الذاكرة
-        cats_map = {c.name: c for c in active_db.query(db_mod.Category).all()}
+        # 2. جلب جميع فئات الموسم النشط كقاموس في الذاكرة
+        q_cats_m = active_db.query(db_mod.Category)
+        if season_id and season_id != -1:
+            q_cats_m = q_cats_m.filter(db_mod.Category.season_id == season_id)
+        cats_map = {c.name: c for c in q_cats_m.all()}
 
-        # 3. جلب أرقام الفائزين بالقرعة الأسبوعية
-        winners_set = set(
-            w[0] for w in active_db.query(db_mod.Winner.subscriber_number)
-            .filter(db_mod.Winner.draw_type.contains("القرعة الاسبوعية"))
-            .all()
+        # 3. جلب أرقام الفائزين بالقرعة الأسبوعية ضمن الموسم النشط
+        q_win_m = active_db.query(db_mod.Winner.subscriber_number).filter(
+            db_mod.Winner.draw_type.contains("القرعة الاسبوعية")
         )
+        if season_id and season_id != -1:
+            q_win_m = q_win_m.filter(db_mod.Winner.season_id == season_id)
+        winners_set = set(w[0] for w in q_win_m.all())
 
         # 4. جلب الدورات الحالية دفعة واحدة
         if sel_cycle != "auto" and isinstance(sel_cycle, int):
