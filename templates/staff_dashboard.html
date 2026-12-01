@@ -42,7 +42,19 @@
                     </div>
                 </div>
             </div>
-            <div class="header-actions">
+            <div class="header-actions" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                {% if staff.role == 'مدير' and all_seasons %}
+                <div style="display:flex;align-items:center;gap:6px;background:rgba(255,255,255,0.14);border:1.5px solid rgba(255,255,255,0.28);border-radius:10px;padding:4px 10px;height:42px;">
+                    <span style="font-size:0.95rem;">🏷️</span>
+                    <select id="admin-season-selector" onchange="onAdminSeasonChanged(this.value)" title="اختر الموسم لعرض بياناته وفئاته وإحصائياته بشكل مستقل" style="background:transparent;color:#0f172a;background-color:#ffffff;border:none;border-radius:6px;padding:4px 8px;font-family:inherit;font-weight:800;font-size:0.88rem;cursor:pointer;">
+                        {% for s in all_seasons %}
+                        <option value="{{ s.id }}" {% if selected_season and s.id == selected_season.id %}selected{% endif %}>
+                            {{ s.name }}{% if s.is_current %} (النشط ⭐){% endif %}
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% endif %}
                 <button type="button" id="btn-toggle-viewport" onclick="toggleDesktopView()" class="btn-compact btn-outline" style="height: 42px; padding: 0 16px; font-weight: 700; border-radius: 10px;" title="التبديل بين وضع متصفح الهاتف ووضع متصفح الحاسوب">
                     <span id="viewport-toggle-icon">🖥️</span> <span id="viewport-toggle-text">عرض كالحاسوب</span>
                 </button>
@@ -1168,6 +1180,24 @@
     <script>
         try { window.CATEGORIES_CYCLES_DATA = JSON.parse(document.getElementById('categories-cycles-data').textContent || '[]'); } catch (e) { window.CATEGORIES_CYCLES_DATA = []; }
         try { window.SUBSCRIBERS_DATA = JSON.parse(document.getElementById('subscribers-data').textContent || '{}'); } catch (e) { window.SUBSCRIBERS_DATA = {}; }
+        async function onAdminSeasonChanged(seasonId) {
+            if (!seasonId) return;
+            try {
+                const res = await fetch('/api/admin/select-season', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ season_id: Number(seasonId) })
+                });
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    window.location.reload();
+                } else {
+                    alert(data.error || 'تعذر تغيير الموسم');
+                }
+            } catch (err) {
+                alert('حدث خطأ أثناء تبديل الموسم');
+            }
+        }
     </script>
     <script src="/static/js/staff_draw.js?v=2.5"></script>
     <script src="/static/js/staff_capital.js?v=1.0"></script>

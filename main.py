@@ -639,13 +639,18 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
                 request.session.clear()
                 return RedirectResponse(url="/login")
             
-            # جلب فئات ومشتركي الموسم النشط فقط لعرضها في لوحة الموظف/المدير
-            curr_season = db_mod.get_current_season(db)
+            # جلب فئات ومشتركي الموسم المختار (للمدير من القائمة العلوية، وللموظف الموسم النشط)
+            all_seasons = db_mod.get_all_seasons(db)
+            if staff.role == "مدير":
+                selected_season = _get_admin_selected_season(request, db)
+            else:
+                selected_season = db_mod.get_current_season(db)
+
             q_staff_cats = db.query(db_mod.Category)
             q_staff_subs = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.status == "accepted")
-            if curr_season:
-                q_staff_cats = q_staff_cats.filter(db_mod.Category.season_id == curr_season.id)
-                q_staff_subs = q_staff_subs.filter(db_mod.Subscriber.season_id == curr_season.id)
+            if selected_season:
+                q_staff_cats = q_staff_cats.filter(db_mod.Category.season_id == selected_season.id)
+                q_staff_subs = q_staff_subs.filter(db_mod.Subscriber.season_id == selected_season.id)
 
             categories = q_staff_cats.order_by(db_mod.Category.id.asc()).all()
             categories_dict = [
@@ -663,7 +668,7 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
             import json
             categories_json = json.dumps(categories_dict)
             
-            # تحميل مشتركي الموسم النشط مسبقا وتمريرهم كمتغير JSON
+            # تحميل مشتركي الموسم المختار مسبقا وتمريرهم كمتغير JSON
             subs = q_staff_subs.all()
             subscribers_dict = {}
             for s in subs:
@@ -679,6 +684,8 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
                 "categories": categories,
                 "categories_json": categories_json,
                 "subscribers_json": subscribers_json,
+                "all_seasons": all_seasons,
+                "selected_season": selected_season,
                 "now": datetime.datetime.now()
             })
 
@@ -2454,6 +2461,36 @@ def _is_manager(request: Request, db: Session) -> bool:
     staff = db.query(db_mod.Staff).filter(db_mod.Staff.id == staff_id).first()
     return staff is not None and staff.role == "مدير"
 
+
+def _get_admin_selected_season(request: Request, db: Session):
+    """إرجاع الموسم المختار في جلسة المدير (أو الموسم النشط الافتراضي)."""
+    try:
+        sid = request.session.get("admin_selected_season_id")
+        if sid:
+            s_obj = db.get(db_mod.Season, int(sid))
+            if s_obj:
+                return s_obj
+    except Exception:
+        pass
+    return db_mod.get_current_season(db)
+
+
+@app.post("/api/admin/select-season")
+async def admin_select_season(request: Request, db: Session = Depends(get_db)):
+    """تبديل الموسم المعروض في لوحة المدير بالموقع فقط دون تغيير الموسم النشط العام."""
+    if not _is_manager(request, db):
+        return JSONResponse(status_code=403, content={"success": False, "error": "صلاحية غير كافية - متاح للمدير فقط"})
+    try:
+        data = await request.json()
+        sid = int(data.get("season_id"))
+    except Exception:
+        return JSONResponse(status_code=400, content={"success": False, "error": "معرف الموسم غير صالح"})
+    s_obj = db.get(db_mod.Season, sid)
+    if not s_obj:
+        return JSONResponse(status_code=404, content={"success": False, "error": "الموسم غير موجود"})
+    request.session["admin_selected_season_id"] = int(s_obj.id)
+    return JSONResponse(content={"success": True, "season_id": s_obj.id, "season_name": s_obj.name})
+
 @app.get("/api/admin/messages")
 async def get_all_messages(request: Request, db: Session = Depends(get_db)):
     """جلب جميع رسائل الموقع للمدير"""
@@ -2615,7 +2652,7 @@ async def admin_capital_overview(
     if not _is_manager(request, db):
         return JSONResponse(status_code=403, content={"error": "صلاحية غير كافية - متاح للمدير فقط"})
 
-    curr_s = db_mod.get_current_season(db)
+    curr_s = _get_admin_selected_season(request, db)
     season_id = curr_s.id if curr_s else None
     season_name = curr_s.name if curr_s else "الموسم الحالي"
     cat_filter = (category or "").strip()
@@ -2769,7 +2806,7 @@ async def admin_add_capital_expense(request: Request, db: Session = Depends(get_
     if not title or amount <= 0:
         return JSONResponse(status_code=400, content={"error": "يرجى إدخال بيان المصروف ومبلغ أكبر من صفر"})
 
-    curr_s = db_mod.get_current_season(db)
+    curr_s = _get_admin_selected_season(request, db)
     new_exp = db_mod.Expense(
         title=title,
         amount=amount,

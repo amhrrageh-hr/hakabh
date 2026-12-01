@@ -1,7 +1,7 @@
 import datetime
 import random
 from typing import List, Optional, Any, Dict
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import func, or_
@@ -51,13 +51,33 @@ def _get_incentive_max_late(db: Session) -> int:
     except Exception:
         return _incentive_cache["val"]
 
+def _resolve_draw_season_id(request: Request, db: Session, season_id: Optional[int] = None) -> Optional[int]:
+    """تحديد الموسم المستهدف للقرعة: إما من معامل الرابط أو من اختيار المدير في الجلسة أو الموسم النشط."""
+    if season_id:
+        return int(season_id)
+    try:
+        if request is not None and hasattr(request, "session"):
+            sess_sid = request.session.get("admin_selected_season_id")
+            if sess_sid:
+                s_obj = db.get(db_mod.Season, int(sess_sid))
+                if s_obj:
+                    return s_obj.id
+    except Exception:
+        pass
+    curr_s = db_mod.get_current_season(db)
+    return curr_s.id if curr_s else None
+
+
 @router.get("/stats", response_model=DrawStatsSummaryOut)
-def get_draw_stats(db: Session = Depends(get_db)):
-    """حساب إحصائيات التأهل للسحب لفئات الموسم النشط فقط دفعة واحدة على الخادم"""
+def get_draw_stats(
+    request: Request,
+    season_id: Optional[int] = Query(None),
+    db: Session = Depends(get_db)
+):
+    """حساب إحصائيات التأهل للسحب لفئات الموسم المختار فقط دفعة واحدة على الخادم"""
     today = datetime.datetime.now()
     today_date = today.date()
-    curr_s = db_mod.get_current_season(db)
-    season_id = curr_s.id if curr_s else None
+    season_id = _resolve_draw_season_id(request, db, season_id)
 
     q_cats = db.query(db_mod.Category)
     q_subs = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.status == "accepted")
@@ -175,15 +195,16 @@ def get_draw_stats(db: Session = Depends(get_db)):
 
 @router.get("/candidates", response_model=List[QualifiedDrawSubscriber])
 def get_draw_candidates(
+    request: Request,
     draw_type: str = Query("القرعة الاسبوعية"),
     category: Optional[str] = None,
     cycle: Optional[str] = "auto",
+    season_id: Optional[int] = Query(None),
     db: Session = Depends(get_db)
 ):
-    """جلب قائمة المشتركين المؤهلين للقرعة المحددة ضمن الموسم النشط فقط"""
+    """جلب قائمة المشتركين المؤهلين للقرعة المحددة ضمن الموسم المختار فقط"""
     today = datetime.datetime.now()
-    curr_s = db_mod.get_current_season(db)
-    season_id = curr_s.id if curr_s else None
+    season_id = _resolve_draw_season_id(request, db, season_id)
 
     query = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.status == "accepted")
     if season_id:
@@ -436,13 +457,14 @@ def perform_draw_api(
 
 @router.get("/excluded", response_model=List[DrawExcludedItem])
 def get_draw_excluded(
+    request: Request,
     category: Optional[str] = None,
     search: Optional[str] = None,
+    season_id: Optional[int] = Query(None),
     db: Session = Depends(get_db)
 ):
-    """جلب قائمة المستبعدين من السحب ضمن الموسم النشط فقط مع توضيح سبب الاستبعاد بدقة وبأداء عالٍ"""
-    curr_s = db_mod.get_current_season(db)
-    season_id = curr_s.id if curr_s else None
+    """جلب قائمة المستبعدين من السحب ضمن الموسم المختار فقط مع توضيح سبب الاستبعاد بدقة وبأداء عالٍ"""
+    season_id = _resolve_draw_season_id(request, db, season_id)
 
     query = db.query(db_mod.Subscriber)
     if season_id:
@@ -508,16 +530,17 @@ def get_draw_excluded(
 
 @router.get("/winners")
 def list_winners(
+    request: Request,
     draw_type: Optional[str] = None,
     category: Optional[str] = None,
     search: Optional[str] = None,
     skip: int = 0,
     limit: int = 100,
+    season_id: Optional[int] = Query(None),
     db: Session = Depends(get_db)
 ):
-    """جلب سجل الفائزين ضمن الموسم النشط فقط مع تفاصيل المشتركين والتصفية السريعة"""
-    curr_s = db_mod.get_current_season(db)
-    season_id = curr_s.id if curr_s else None
+    """جلب سجل الفائزين ضمن الموسم المختار فقط مع تفاصيل المشتركين والتصفية السريعة"""
+    season_id = _resolve_draw_season_id(request, db, season_id)
 
     query = db.query(db_mod.Winner)
     if season_id:
