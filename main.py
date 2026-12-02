@@ -686,6 +686,7 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
                 "subscribers_json": subscribers_json,
                 "all_seasons": all_seasons,
                 "selected_season": selected_season,
+                "registration_open": is_registration_open(db),
                 "now": datetime.datetime.now()
             })
 
@@ -2338,8 +2339,13 @@ async def user_heartbeat(request: Request, db: Session = Depends(get_db)):
     return JSONResponse({"ok": False, "type": "guest"})
 
 @app.get("/api/stats/visitors")
-async def get_site_visitors_stats(request: Request, db: Session = Depends(get_db)):
-    """إحصائيات الزيارات والمشتركين المتصلين حالياً للموظفين والإدارة"""
+async def get_site_visitors_stats(
+    request: Request,
+    period: str = "10m",
+    scope: str = "season",
+    db: Session = Depends(get_db)
+):
+    """إحصائيات الزيارات والمشتركين المتصلين حالياً للموظفين والإدارة مع دعم الموسم والفترة"""
     staff_id = request.session.get("staff_id")
     api_key_header = request.headers.get("x-api-key")
     admin_key = os.getenv("ADMIN_API_KEY", "hakbah_api_sec_994a3bc1e8204d88e07a216f49b")
@@ -2347,24 +2353,58 @@ async def get_site_visitors_stats(request: Request, db: Session = Depends(get_db
     if not staff_id and not api_key_valid:
         return JSONResponse(status_code=403, content={"error": "غير مصرح"})
 
-    # نافذة التواجد: آخر 10 دقائق بالتوقيت الموحد UTC لضمان الدقة وتفادي أي بطء شبكة
-    ten_min_ago = db_mod.get_utc_now() - datetime.timedelta(minutes=10)
-    
-    online_subs = db.query(db_mod.Subscriber).filter(
-        db_mod.Subscriber.last_seen >= ten_min_ago
-    ).order_by(db_mod.Subscriber.last_seen.desc()).all()
+    # تحديد الموسم المختار عند طلب نطاق الموسم
+    selected_season = None
+    if scope != "all":
+        selected_season = _get_admin_selected_season(request, db) if staff_id else db_mod.get_current_season(db)
+    season_id = selected_season.id if selected_season else None
 
-    # دمج المشتركين النشطين في كاش الذاكرة اللحظي لضمان الظهور الفوري المباشر
+    # تحديد نافذة النشاط حسب الفلتر المختار
+    period_map = {"10m": 10, "1h": 60, "24h": 1440}
+    period_key = period if period in period_map else "10m"
+    window_minutes = period_map[period_key]
+    now_utc = db_mod.get_utc_now()
+    cutoff_utc = now_utc - datetime.timedelta(minutes=window_minutes)
+
+    q_online = db.query(db_mod.Subscriber).filter(
+        db_mod.Subscriber.last_seen >= cutoff_utc
+    )
+    if season_id is not None:
+        q_online = q_online.filter(db_mod.Subscriber.season_id == season_id)
+    online_subs = q_online.order_by(db_mod.Subscriber.last_seen.desc()).all()
+
+    # دمج المشتركين النشطين في كاش الذاكرة اللحظي ضمن نفس النطاق
     found_ids = {s.id for s in online_subs}
     memory_active_ids = [
         sid for sid, ts in _online_subscribers.items()
-        if (time.time() - ts) <= 600 and sid not in found_ids
+        if (time.time() - ts) <= (window_minutes * 60) and sid not in found_ids
     ]
     if memory_active_ids:
-        mem_subs = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.id.in_(memory_active_ids)).all()
-        online_subs.extend(mem_subs)
-    
-    now_utc = db_mod.get_utc_now()
+        q_mem = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.id.in_(memory_active_ids))
+        if season_id is not None:
+            q_mem = q_mem.filter(db_mod.Subscriber.season_id == season_id)
+        online_subs.extend(q_mem.all())
+
+    # حساب عدد المتصلين الآن فعلياً (آخر 10 دقائق) لبطاقة "متصلون الآن" دائماً
+    ten_min_cutoff = now_utc - datetime.timedelta(minutes=10)
+    if period_key == "10m":
+        realtime_online_count = len(online_subs)
+    else:
+        q_rt = db.query(db_mod.Subscriber.id).filter(db_mod.Subscriber.last_seen >= ten_min_cutoff)
+        if season_id is not None:
+            q_rt = q_rt.filter(db_mod.Subscriber.season_id == season_id)
+        rt_ids = {r[0] for r in q_rt.all()}
+        mem_10m_ids = [
+            sid for sid, ts in _online_subscribers.items()
+            if (time.time() - ts) <= 600 and sid not in rt_ids
+        ]
+        if mem_10m_ids:
+            q_m10 = db.query(db_mod.Subscriber.id).filter(db_mod.Subscriber.id.in_(mem_10m_ids))
+            if season_id is not None:
+                q_m10 = q_m10.filter(db_mod.Subscriber.season_id == season_id)
+            rt_ids.update(r[0] for r in q_m10.all())
+        realtime_online_count = len(rt_ids)
+
     online_list = []
     for s in online_subs:
         diff_sec = max(0, (now_utc - s.last_seen).total_seconds()) if s.last_seen else 0
@@ -2372,9 +2412,10 @@ async def get_site_visitors_stats(request: Request, db: Session = Depends(get_db
         online_list.append({
             "id": s.id,
             "name": s.name,
-            "phone": s.phone,
+            "phone": s.phone or "",
             "subscriber_number": s.subscriber_number or "",
             "category": s.category or "",
+            "status": s.status or "",
             "last_seen": s.last_seen.strftime("%Y-%m-%d %H:%M:%S") if s.last_seen else "",
             "minutes_ago": mins,
             "visit_count": s.visit_count or 0
@@ -2383,25 +2424,171 @@ async def get_site_visitors_stats(request: Request, db: Session = Depends(get_db
     # ترتيب القائمة بحيث يظهر الأحدث نشاطاً في البداية
     online_list.sort(key=lambda x: x["minutes_ago"])
 
-    total_sub_visits = db.query(func.sum(db_mod.Subscriber.visit_count)).scalar() or 0
-    visiting_subs = db.query(func.count(db_mod.Subscriber.id)).filter(
+    q_sub_visits = db.query(func.sum(db_mod.Subscriber.visit_count))
+    q_visiting = db.query(func.count(db_mod.Subscriber.id)).filter(
         or_(db_mod.Subscriber.visit_count > 0, db_mod.Subscriber.last_seen != None)
-    ).scalar() or 0
+    )
+    q_total_subs = db.query(func.count(db_mod.Subscriber.id))
+    if season_id is not None:
+        q_sub_visits = q_sub_visits.filter(db_mod.Subscriber.season_id == season_id)
+        q_visiting = q_visiting.filter(db_mod.Subscriber.season_id == season_id)
+        q_total_subs = q_total_subs.filter(db_mod.Subscriber.season_id == season_id)
 
-    total_site_visits = db.query(func.count(db_mod.VisitLog.id)).scalar() or 0
+    total_sub_visits = int(q_sub_visits.scalar() or 0)
+    visiting_subs = int(q_visiting.scalar() or 0)
+    total_subs_count = int(q_total_subs.scalar() or 0)
+
+    total_site_visits = int(db.query(func.count(db_mod.VisitLog.id)).scalar() or 0)
+    anonymous_site_visits = int(
+        db.query(func.count(db_mod.VisitLog.id)).filter(db_mod.VisitLog.subscriber_id == None).scalar() or 0
+    )
+    combined_total_visits = total_sub_visits + anonymous_site_visits
+
     today_start = datetime.datetime.combine(datetime.date.today(), datetime.time.min)
-    today_visits = db.query(func.count(db_mod.VisitLog.id)).filter(
-        db_mod.VisitLog.created_at >= today_start
-    ).scalar() or 0
+    today_visits = int(
+        db.query(func.count(db_mod.VisitLog.id)).filter(
+            db_mod.VisitLog.created_at >= today_start
+        ).scalar() or 0
+    )
 
     return JSONResponse(content={
-        "online_count": len(online_list),
+        "online_count": realtime_online_count,
+        "period_online_count": len(online_list),
         "online_subscribers": online_list,
-        "total_subscriber_visits": int(total_sub_visits),
-        "visiting_subscribers_count": int(visiting_subs),
-        "total_site_visits": int(total_site_visits),
-        "today_site_visits": int(today_visits)
+        "total_subscriber_visits": total_sub_visits,
+        "visiting_subscribers_count": visiting_subs,
+        "total_subscribers_count": total_subs_count,
+        "total_site_visits": total_site_visits,
+        "anonymous_site_visits": anonymous_site_visits,
+        "combined_total_visits": combined_total_visits,
+        "today_site_visits": today_visits,
+        "period": period_key,
+        "scope": "all" if season_id is None else "season",
+        "season_name": selected_season.name if selected_season else "كل المواسم"
     })
+
+
+@app.get("/api/stats/visiting-subscribers")
+async def get_visiting_subscribers_list(
+    request: Request,
+    mode: str = "visited",
+    scope: str = "season",
+    category: str = "",
+    search: str = "",
+    db: Session = Depends(get_db)
+):
+    """قائمة المشتركين حسب حالة زيارتهم للموقع (زاروا / لم يزوروا / الكل) مع الفلترة والبحث"""
+    staff_id = request.session.get("staff_id")
+    api_key_header = request.headers.get("x-api-key")
+    admin_key = os.getenv("ADMIN_API_KEY", "hakbah_api_sec_994a3bc1e8204d88e07a216f49b")
+    api_key_valid = bool(api_key_header and secrets.compare_digest(api_key_header, admin_key))
+    if not staff_id and not api_key_valid:
+        return JSONResponse(status_code=403, content={"error": "غير مصرح"})
+
+    selected_season = None
+    if scope != "all":
+        selected_season = _get_admin_selected_season(request, db) if staff_id else db_mod.get_current_season(db)
+    season_id = selected_season.id if selected_season else None
+
+    base_q = db.query(db_mod.Subscriber)
+    if season_id is not None:
+        base_q = base_q.filter(db_mod.Subscriber.season_id == season_id)
+
+    total_all = int(base_q.count())
+    visited_count = int(
+        base_q.filter(or_(db_mod.Subscriber.visit_count > 0, db_mod.Subscriber.last_seen != None)).count()
+    )
+    never_visited_count = max(0, total_all - visited_count)
+
+    # جلب أسماء الفئات المتوفرة في نفس النطاق
+    cat_q = db.query(db_mod.Category.name)
+    if season_id is not None:
+        cat_q = cat_q.filter(db_mod.Category.season_id == season_id)
+    cat_names = [r[0] for r in cat_q.order_by(db_mod.Category.id.asc()).all() if r[0]]
+
+    q = base_q
+    if mode == "visited":
+        q = q.filter(or_(db_mod.Subscriber.visit_count > 0, db_mod.Subscriber.last_seen != None))
+    elif mode == "never":
+        q = q.filter(
+            or_(db_mod.Subscriber.visit_count == None, db_mod.Subscriber.visit_count == 0),
+            db_mod.Subscriber.last_seen == None
+        )
+
+    cat_clean = (category or "").strip()
+    if cat_clean and cat_clean != "الكل":
+        q = q.filter(db_mod.Subscriber.category == cat_clean)
+
+    search_clean = (search or "").strip()
+    if search_clean:
+        like_pat = f"%{search_clean}%"
+        q = q.filter(
+            or_(
+                db_mod.Subscriber.name.ilike(like_pat),
+                db_mod.Subscriber.subscriber_number.ilike(like_pat),
+                db_mod.Subscriber.phone.ilike(like_pat),
+            )
+        )
+
+    total_matching = int(q.count())
+    if mode == "never":
+        rows = q.order_by(db_mod.Subscriber.id.desc()).limit(500).all()
+    else:
+        rows = q.order_by(
+            db_mod.Subscriber.visit_count.desc(),
+            db_mod.Subscriber.last_seen.desc()
+        ).limit(500).all()
+
+    now_utc = db_mod.get_utc_now()
+    items = []
+    for s in rows:
+        has_visited = bool((s.visit_count or 0) > 0 or s.last_seen is not None)
+        mins_ago = None
+        if s.last_seen:
+            mins_ago = int(max(0, (now_utc - s.last_seen).total_seconds()) // 60)
+        items.append({
+            "id": s.id,
+            "name": s.name or "",
+            "phone": s.phone or "",
+            "subscriber_number": s.subscriber_number or "",
+            "category": s.category or "",
+            "status": s.status or "",
+            "visit_count": int(s.visit_count or 0),
+            "last_seen": s.last_seen.strftime("%Y-%m-%d %H:%M") if s.last_seen else "",
+            "minutes_ago": mins_ago,
+            "has_visited": has_visited
+        })
+
+    return JSONResponse(content={
+        "subscribers": items,
+        "total_matching": total_matching,
+        "total_all": total_all,
+        "visited_count": visited_count,
+        "never_visited_count": never_visited_count,
+        "categories": cat_names,
+        "season_name": selected_season.name if selected_season else "كل المواسم"
+    })
+
+
+@app.post("/api/admin/toggle-registration")
+async def api_toggle_registration(request: Request, db: Session = Depends(get_db)):
+    """فتح أو إغلاق التسجيل العام من واجهة المدير بالموقع"""
+    if not _is_manager(request, db):
+        return JSONResponse(status_code=403, content={"success": False, "error": "صلاحية غير كافية - متاح للمدير فقط"})
+    try:
+        reg_setting = db.query(db_mod.Setting).filter(db_mod.Setting.key == "registration_open").first()
+        if not reg_setting:
+            reg_setting = db_mod.Setting(key="registration_open", value="false")
+            db.add(reg_setting)
+            new_open = False
+        else:
+            new_open = (str(reg_setting.value or "").lower() != "true")
+            reg_setting.value = "true" if new_open else "false"
+        db.commit()
+        return JSONResponse(content={"success": True, "registration_open": new_open})
+    except Exception as e:
+        db.rollback()
+        return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
 
 
 @app.post("/api/admin/generate-daily-payments")

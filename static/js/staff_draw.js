@@ -1594,9 +1594,54 @@
         }
 
 
-        // ── Visitors Stats Functions ──
-        function loadVisitorsStats() {
-            fetch('/api/stats/visitors')
+        // ── Visitors Stats & Registration Toggle Functions ──
+        function _escHtml(v) {
+            return String(v ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        let _onlineSubscribersCache = [];
+        let _onlineModalTimer = null;
+        let _visitingSearchTimer = null;
+
+        async function toggleWebRegistration() {
+            const btn = document.getElementById('btn-toggle-reg-web');
+            const txt = document.getElementById('reg-web-text');
+            const icon = document.getElementById('reg-web-icon');
+            if (!btn) return;
+            const currentlyOpen = txt && txt.textContent.includes('مفتوح');
+            const confirmMsg = currentlyOpen
+                ? 'هل تريد إغلاق التسجيل العام للمشتركين في الموقع؟'
+                : 'هل تريد فتح التسجيل العام للمشتركين في الموقع؟';
+            if (!confirm(confirmMsg)) return;
+            btn.disabled = true;
+            try {
+                const res = await fetch('/api/admin/toggle-registration', { method: 'POST' });
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    const isOpen = !!data.registration_open;
+                    if (icon) icon.textContent = isOpen ? '🔓' : '🔒';
+                    if (txt) txt.textContent = isOpen ? 'التسجيل مفتوح' : 'التسجيل مغلق';
+                    btn.style.background = isOpen ? '#dcfce7' : '#fee2e2';
+                    btn.style.borderColor = isOpen ? '#86efac' : '#fca5a5';
+                    btn.style.color = isOpen ? '#166534' : '#991b1b';
+                } else {
+                    alert(data.error || 'تعذر تحديث حالة التسجيل');
+                }
+            } catch (e) {
+                alert('حدث خطأ في الاتصال بالخادم');
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        function loadVisitorsStats(force = false) {
+            if (!force && document.hidden) return;
+            fetch('/api/stats/visitors?period=10m&scope=season')
                 .then(r => r.ok ? r.json() : null)
                 .then(data => {
                     if (!data) return;
@@ -1604,72 +1649,241 @@
                     const visitsEl = document.getElementById('stat-total-visits');
                     const visitingEl = document.getElementById('stat-visiting-subs');
                     const todayEl = document.getElementById('stat-today-visits');
+                    const scopeLbl = document.getElementById('stat-visits-scope-label');
                     if (onlineEl) onlineEl.textContent = data.online_count ?? '—';
-                    if (visitsEl) visitsEl.textContent = (data.total_subscriber_visits || 0) + (data.total_site_visits || 0);
+                    if (visitsEl) {
+                        const combined = (data.combined_total_visits !== undefined)
+                            ? data.combined_total_visits
+                            : ((data.total_subscriber_visits || 0) + (data.anonymous_site_visits || 0));
+                        visitsEl.textContent = combined;
+                    }
                     if (visitingEl) visitingEl.textContent = data.visiting_subscribers_count ?? '—';
                     if (todayEl) todayEl.textContent = data.today_site_visits ?? '—';
+                    if (scopeLbl && data.season_name) {
+                        scopeLbl.textContent = `مشتركو ${data.season_name} + الزوار`;
+                    }
                 })
                 .catch(() => {});
         }
 
-        function loadOnlineSubscribers() {
+        function openOnlineSubscribersModal() {
             const modal = document.getElementById('online-subs-modal');
             if (!modal) return;
             modal.style.display = 'flex';
-            const wrap = document.getElementById('online-subs-table-wrap');
-            if (wrap) wrap.innerHTML = '<p style="text-align:center;color:#94a3b8;padding:30px 0;">جاري التحميل...</p>';
+            loadOnlineSubscribers();
+            if (_onlineModalTimer) clearInterval(_onlineModalTimer);
+            _onlineModalTimer = setInterval(() => {
+                if (!document.hidden && modal.style.display === 'flex') {
+                    loadOnlineSubscribers(true);
+                }
+            }, 30000);
+        }
 
-            fetch('/api/stats/visitors')
+        function closeOnlineSubscribersModal() {
+            const modal = document.getElementById('online-subs-modal');
+            if (modal) modal.style.display = 'none';
+            if (_onlineModalTimer) {
+                clearInterval(_onlineModalTimer);
+                _onlineModalTimer = null;
+            }
+        }
+
+        function loadOnlineSubscribers(silent = false) {
+            const modal = document.getElementById('online-subs-modal');
+            if (!modal) return;
+            if (modal.style.display !== 'flex') modal.style.display = 'flex';
+            const wrap = document.getElementById('online-subs-table-wrap');
+            if (wrap && !silent) {
+                wrap.innerHTML = '<p style="text-align:center;color:#94a3b8;padding:30px 0;">جاري التحميل...</p>';
+            }
+
+            const period = (document.getElementById('online-period-filter') || {}).value || '10m';
+            const scope = (document.getElementById('online-scope-filter') || {}).value || 'season';
+
+            fetch(`/api/stats/visitors?period=${encodeURIComponent(period)}&scope=${encodeURIComponent(scope)}`)
                 .then(r => r.ok ? r.json() : null)
                 .then(data => {
                     if (!data || !wrap) return;
-                    const list = data.online_subscribers || [];
-                    if (list.length === 0) {
-                        wrap.innerHTML = '<div style="text-align:center;padding:50px 0;"><div style="font-size:3rem;margin-bottom:12px;">😴</div><p style="color:#94a3b8;font-size:1rem;">لا يوجد مشتركون متصلون في هذه اللحظة</p></div>';
-                        return;
+                    _onlineSubscribersCache = data.online_subscribers || [];
+
+                    // تعبئة قائمة الفئات المتاحة مع الحفاظ على الاختيار الحالي
+                    const catSel = document.getElementById('online-category-filter');
+                    if (catSel) {
+                        const prev = catSel.value;
+                        const cats = Array.from(new Set(_onlineSubscribersCache.map(s => s.category).filter(Boolean)));
+                        catSel.innerHTML = '<option value="">كل الفئات</option>' +
+                            cats.map(c => `<option value="${_escHtml(c)}">${_escHtml(c)}</option>`).join('');
+                        if (prev && cats.includes(prev)) catSel.value = prev;
                     }
-                    let html = '<table style="width:100%;border-collapse:collapse;font-size:0.9rem;text-align:right;">';
-                    html += '<thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0;">';
-                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الاسم</th>';
-                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">رقم الحساب</th>';
-                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">رقم الهاتف</th>';
-                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الفئة</th>';
-                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">آخر نشاط</th>';
-                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الزيارات</th>';
-                    html += '</tr></thead><tbody>';
-                    list.forEach((s, i) => {
-                        const bg = i % 2 === 0 ? '#fff' : '#f8fafc';
-                        const timeStr = s.minutes_ago === 0 ? '<span style="color:#059669;font-weight:700;">الآن 🟢</span>' :
-                            `<span style="color:#0284c7;">منذ ${s.minutes_ago} د</span>`;
-                        html += `<tr style="background:${bg};border-bottom:1px solid #f1f5f9;">`;
-                        html += `<td style="padding:10px 12px;font-weight:700;color:#1e293b;">🟢 ${s.name}</td>`;
-                        html += `<td style="padding:10px 12px;color:#475569;">${s.subscriber_number || '—'}</td>`;
-                        html += `<td style="padding:10px 12px;color:#475569;">${s.phone || '—'}</td>`;
-                        html += `<td style="padding:10px 12px;color:#475569;">${s.category || '—'}</td>`;
-                        html += `<td style="padding:10px 12px;">${timeStr}</td>`;
-                        html += `<td style="padding:10px 12px;font-weight:700;color:#7c3aed;">${s.visit_count}</td>`;
-                        html += '</tr>';
-                    });
-                    html += '</tbody></table>';
-                    wrap.innerHTML = html;
+
+                    const summaryEl = document.getElementById('online-modal-summary');
+                    if (summaryEl) {
+                        const periodLabels = { '10m': 'آخر 10 دقائق', '1h': 'آخر ساعة', '24h': 'آخر 24 ساعة' };
+                        summaryEl.textContent = `النطاق: ${data.season_name || 'الموسم المختار'} • الفترة: ${periodLabels[period] || period} • العدد: ${_onlineSubscribersCache.length} مشترك (يتجدد تلقائياً كل 30 ثانية)`;
+                    }
+
+                    renderOnlineSubscribersTable();
                 })
                 .catch(() => {
                     if (wrap) wrap.innerHTML = '<p style="text-align:center;color:#ef4444;padding:30px 0;">تعذر تحميل البيانات</p>';
                 });
         }
 
-        // Load stats on page load, then every 30s
+        function renderOnlineSubscribersTable() {
+            const wrap = document.getElementById('online-subs-table-wrap');
+            if (!wrap) return;
+            const catFilter = (document.getElementById('online-category-filter') || {}).value || '';
+            const q = ((document.getElementById('online-search-input') || {}).value || '').trim().toLowerCase();
+
+            const list = _onlineSubscribersCache.filter(s => {
+                if (catFilter && (s.category || '') !== catFilter) return false;
+                if (q) {
+                    const hay = `${s.name || ''} ${s.subscriber_number || ''} ${s.phone || ''} ${s.category || ''}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                }
+                return true;
+            });
+
+            if (list.length === 0) {
+                wrap.innerHTML = '<div style="text-align:center;padding:44px 0;"><div style="font-size:2.8rem;margin-bottom:10px;">😴</div><p style="color:#94a3b8;font-size:0.95rem;">لا يوجد مشتركون مطابقون للفلاتر المحددة</p></div>';
+                return;
+            }
+
+            let html = '<table style="width:100%;border-collapse:collapse;font-size:0.88rem;text-align:right;">';
+            html += '<thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0;">';
+            html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الاسم</th>';
+            html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">رقم الحساب</th>';
+            html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">رقم الهاتف</th>';
+            html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الفئة</th>';
+            html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">آخر نشاط</th>';
+            html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الزيارات</th>';
+            html += '</tr></thead><tbody>';
+            list.forEach((s, i) => {
+                const bg = i % 2 === 0 ? '#fff' : '#f8fafc';
+                let timeStr = '';
+                if (s.minutes_ago === 0) {
+                    timeStr = '<span style="color:#059669;font-weight:700;">الآن 🟢</span>';
+                } else if (s.minutes_ago < 60) {
+                    timeStr = `<span style="color:#0284c7;font-weight:600;">منذ ${s.minutes_ago} د</span>`;
+                } else {
+                    const hrs = Math.floor(s.minutes_ago / 60);
+                    timeStr = `<span style="color:#64748b;">منذ ${hrs} س</span>`;
+                }
+                const dot = s.minutes_ago <= 10 ? '🟢' : '🔵';
+                html += `<tr style="background:${bg};border-bottom:1px solid #f1f5f9;">`;
+                html += `<td style="padding:10px 12px;font-weight:700;color:#1e293b;">${dot} ${_escHtml(s.name)}</td>`;
+                html += `<td style="padding:10px 12px;color:#475569;">${_escHtml(s.subscriber_number || '—')}</td>`;
+                html += `<td style="padding:10px 12px;color:#475569;">${_escHtml(s.phone || '—')}</td>`;
+                html += `<td style="padding:10px 12px;color:#475569;">${_escHtml(s.category || '—')}</td>`;
+                html += `<td style="padding:10px 12px;">${timeStr}</td>`;
+                html += `<td style="padding:10px 12px;font-weight:700;color:#7c3aed;">${Number(s.visit_count || 0)}</td>`;
+                html += '</tr>';
+            });
+            html += '</tbody></table>';
+            wrap.innerHTML = html;
+        }
+
+        function openVisitingSubscribersModal() {
+            const modal = document.getElementById('visiting-subs-modal');
+            if (!modal) return;
+            modal.style.display = 'flex';
+            loadVisitingSubscribers();
+        }
+
+        function closeVisitingSubscribersModal() {
+            const modal = document.getElementById('visiting-subs-modal');
+            if (modal) modal.style.display = 'none';
+        }
+
+        function debounceVisitingSearch() {
+            if (_visitingSearchTimer) clearTimeout(_visitingSearchTimer);
+            _visitingSearchTimer = setTimeout(loadVisitingSubscribers, 250);
+        }
+
+        function loadVisitingSubscribers() {
+            const wrap = document.getElementById('visiting-subs-table-wrap');
+            if (!wrap) return;
+            wrap.innerHTML = '<p style="text-align:center;color:#94a3b8;padding:30px 0;">جاري التحميل...</p>';
+
+            const mode = (document.getElementById('visiting-mode-filter') || {}).value || 'visited';
+            const scope = (document.getElementById('visiting-scope-filter') || {}).value || 'season';
+            const category = (document.getElementById('visiting-category-filter') || {}).value || '';
+            const search = ((document.getElementById('visiting-search-input') || {}).value || '').trim();
+
+            const qs = new URLSearchParams({ mode, scope, category, search });
+            fetch(`/api/stats/visiting-subscribers?${qs.toString()}`)
+                .then(r => r.ok ? r.json() : null)
+                .then(data => {
+                    if (!data) {
+                        wrap.innerHTML = '<p style="text-align:center;color:#ef4444;padding:30px 0;">تعذر تحميل البيانات</p>';
+                        return;
+                    }
+
+                    // تحديث قائمة الفئات مع الحفاظ على الاختيار
+                    const catSel = document.getElementById('visiting-category-filter');
+                    if (catSel && Array.isArray(data.categories)) {
+                        const prev = catSel.value;
+                        catSel.innerHTML = '<option value="">كل الفئات</option>' +
+                            data.categories.map(c => `<option value="${_escHtml(c)}">${_escHtml(c)}</option>`).join('');
+                        if (prev && data.categories.includes(prev)) catSel.value = prev;
+                    }
+
+                    const summaryEl = document.getElementById('visiting-modal-summary');
+                    if (summaryEl) {
+                        summaryEl.textContent = `${data.season_name || ''} • الإجمالي: ${data.total_all} | زاروا: ${data.visited_count} | لم يزوروا: ${data.never_visited_count} • المعروض: ${data.total_matching}`;
+                    }
+
+                    const list = data.subscribers || [];
+                    if (list.length === 0) {
+                        wrap.innerHTML = '<div style="text-align:center;padding:44px 0;"><div style="font-size:2.8rem;margin-bottom:10px;">🔎</div><p style="color:#94a3b8;font-size:0.95rem;">لا توجد نتائج مطابقة للفلتر المحدد</p></div>';
+                        return;
+                    }
+
+                    let html = '<table style="width:100%;border-collapse:collapse;font-size:0.88rem;text-align:right;">';
+                    html += '<thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0;">';
+                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الاسم</th>';
+                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">رقم الحساب</th>';
+                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الهاتف</th>';
+                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الفئة</th>';
+                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">عدد الزيارات</th>';
+                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">آخر تواجد</th>';
+                    html += '</tr></thead><tbody>';
+                    list.forEach((s, i) => {
+                        const bg = i % 2 === 0 ? '#fff' : '#f8fafc';
+                        const badge = s.has_visited
+                            ? `<span style="color:#059669;font-weight:700;">${_escHtml(s.last_seen || 'زار الموقع')}</span>`
+                            : '<span style="color:#dc2626;font-weight:700;">لم يزر الموقع</span>';
+                        html += `<tr style="background:${bg};border-bottom:1px solid #f1f5f9;">`;
+                        html += `<td style="padding:10px 12px;font-weight:700;color:#1e293b;">${_escHtml(s.name)}</td>`;
+                        html += `<td style="padding:10px 12px;color:#475569;">${_escHtml(s.subscriber_number || '—')}</td>`;
+                        html += `<td style="padding:10px 12px;color:#475569;">${_escHtml(s.phone || '—')}</td>`;
+                        html += `<td style="padding:10px 12px;color:#475569;">${_escHtml(s.category || '—')}</td>`;
+                        html += `<td style="padding:10px 12px;font-weight:700;color:#7c3aed;">${Number(s.visit_count || 0)}</td>`;
+                        html += `<td style="padding:10px 12px;">${badge}</td>`;
+                        html += '</tr>';
+                    });
+                    html += '</tbody></table>';
+                    wrap.innerHTML = html;
+                })
+                .catch(() => {
+                    wrap.innerHTML = '<p style="text-align:center;color:#ef4444;padding:30px 0;">تعذر تحميل البيانات</p>';
+                });
+        }
+
+        // Load stats on page load, then every 30s (only while tab is visible)
         document.addEventListener('DOMContentLoaded', function() {
             if (document.getElementById('stat-online-count')) {
-                loadVisitorsStats();
-                setInterval(loadVisitorsStats, 15000);
+                loadVisitorsStats(true);
+                setInterval(() => loadVisitorsStats(false), 30000);
             }
         });
 
-        // Close modal on outside click
+        // Close modals on outside click
         document.addEventListener('click', function(e) {
-            const modal = document.getElementById('online-subs-modal');
-            if (modal && e.target === modal) modal.style.display = 'none';
+            const onlineModal = document.getElementById('online-subs-modal');
+            if (onlineModal && e.target === onlineModal) closeOnlineSubscribersModal();
+            const visitingModal = document.getElementById('visiting-subs-modal');
+            if (visitingModal && e.target === visitingModal) closeVisitingSubscribersModal();
         });
 
         // Apply saved preference immediately on page load

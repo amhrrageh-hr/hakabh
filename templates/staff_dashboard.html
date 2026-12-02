@@ -55,6 +55,12 @@
                     </select>
                 </div>
                 {% endif %}
+                {% if staff.role == 'مدير' %}
+                <button type="button" id="btn-toggle-reg-web" onclick="toggleWebRegistration()" title="فتح أو إغلاق التسجيل العام للمشتركين في الموقع" style="height:42px;padding:0 14px;font-weight:800;border-radius:10px;border:1.5px solid {% if registration_open %}#86efac{% else %}#fca5a5{% endif %};background:{% if registration_open %}#dcfce7{% else %}#fee2e2{% endif %};color:{% if registration_open %}#166534{% else %}#991b1b{% endif %};cursor:pointer;font-family:inherit;font-size:0.86rem;display:flex;align-items:center;gap:6px;">
+                    <span id="reg-web-icon">{% if registration_open %}🔓{% else %}🔒{% endif %}</span>
+                    <span id="reg-web-text">{% if registration_open %}التسجيل مفتوح{% else %}التسجيل مغلق{% endif %}</span>
+                </button>
+                {% endif %}
                 <button type="button" id="btn-toggle-viewport" onclick="toggleDesktopView()" class="btn-compact btn-outline" style="height: 42px; padding: 0 16px; font-weight: 700; border-radius: 10px;" title="التبديل بين وضع متصفح الهاتف ووضع متصفح الحاسوب">
                     <span id="viewport-toggle-icon">🖥️</span> <span id="viewport-toggle-text">عرض كالحاسوب</span>
                 </button>
@@ -95,52 +101,110 @@
 
         {% if staff.role == 'مدير' %}
         <!-- Visitors Stats Bar (Manager Only) -->
-        <div id="visitors-stats-bar" style="display:flex;gap:16px;margin-bottom:24px;flex-wrap:wrap;">
-            <div style="flex:1 1 140px;background:linear-gradient(135deg,#ecfdf5,#d1fae5);border:1.5px solid #a7f3d0;border-radius:14px;padding:16px 18px;display:flex;align-items:center;gap:12px;cursor:pointer;" onclick="loadOnlineSubscribers()" title="انقر لعرض قائمة المتصلين">
+        <div id="visitors-stats-bar" style="display:flex;gap:14px;margin-bottom:24px;flex-wrap:wrap;align-items:stretch;">
+            <div style="flex:1 1 150px;background:linear-gradient(135deg,#ecfdf5,#d1fae5);border:1.5px solid #a7f3d0;border-radius:14px;padding:14px 18px;display:flex;align-items:center;gap:12px;cursor:pointer;transition:transform 0.15s;" onclick="openOnlineSubscribersModal()" title="انقر لعرض وفلترة المتصلين والنشطين">
                 <div style="font-size:2rem;">🟢</div>
                 <div>
                     <div style="font-size:0.8rem;color:#065f46;font-weight:700;">متصلون الآن</div>
                     <div id="stat-online-count" style="font-size:1.7rem;font-weight:900;color:#059669;line-height:1.1;">—</div>
+                    <div style="font-size:0.72rem;color:#047857;margin-top:2px;">انقر للعرض والفلترة ↗</div>
                 </div>
             </div>
-            <div style="flex:1 1 140px;background:linear-gradient(135deg,#eff6ff,#dbeafe);border:1.5px solid #bfdbfe;border-radius:14px;padding:16px 18px;display:flex;align-items:center;gap:12px;">
+            <div style="flex:1 1 150px;background:linear-gradient(135deg,#eff6ff,#dbeafe);border:1.5px solid #bfdbfe;border-radius:14px;padding:14px 18px;display:flex;align-items:center;gap:12px;">
                 <div style="font-size:2rem;">👁️</div>
                 <div>
                     <div style="font-size:0.8rem;color:#1e40af;font-weight:700;">إجمالي الزيارات</div>
                     <div id="stat-total-visits" style="font-size:1.7rem;font-weight:900;color:#2563eb;line-height:1.1;">—</div>
+                    <div id="stat-visits-scope-label" style="font-size:0.72rem;color:#1d4ed8;margin-top:2px;">مشتركين + زوار</div>
                 </div>
             </div>
-            <div style="flex:1 1 140px;background:linear-gradient(135deg,#ede9fe,#ddd6fe);border:1.5px solid #c4b5fd;border-radius:14px;padding:16px 18px;display:flex;align-items:center;gap:12px;">
+            <div style="flex:1 1 150px;background:linear-gradient(135deg,#ede9fe,#ddd6fe);border:1.5px solid #c4b5fd;border-radius:14px;padding:14px 18px;display:flex;align-items:center;gap:12px;cursor:pointer;transition:transform 0.15s;" onclick="openVisitingSubscribersModal()" title="انقر لمتابعة من زاروا الموقع ومن لم يزوروه">
                 <div style="font-size:2rem;">👥</div>
                 <div>
                     <div style="font-size:0.8rem;color:#5b21b6;font-weight:700;">زاروا الموقع</div>
                     <div id="stat-visiting-subs" style="font-size:1.7rem;font-weight:900;color:#7c3aed;line-height:1.1;">—</div>
+                    <div style="font-size:0.72rem;color:#6d28d9;margin-top:2px;">انقر للعرض والفلترة ↗</div>
                 </div>
             </div>
-            <div style="flex:1 1 140px;background:linear-gradient(135deg,#fff7ed,#fed7aa);border:1.5px solid #fdba74;border-radius:14px;padding:16px 18px;display:flex;align-items:center;gap:12px;">
-                <div style="font-size:2rem;">📅</div>
-                <div>
-                    <div style="font-size:0.8rem;color:#92400e;font-weight:700;">زيارات اليوم</div>
-                    <div id="stat-today-visits" style="font-size:1.7rem;font-weight:900;color:#d97706;line-height:1.1;">—</div>
+            <div style="flex:1 1 150px;background:linear-gradient(135deg,#fff7ed,#fed7aa);border:1.5px solid #fdba74;border-radius:14px;padding:14px 18px;display:flex;align-items:center;gap:12px;justify-content:space-between;">
+                <div style="display:flex;align-items:center;gap:12px;">
+                    <div style="font-size:2rem;">📅</div>
+                    <div>
+                        <div style="font-size:0.8rem;color:#92400e;font-weight:700;">زيارات اليوم</div>
+                        <div id="stat-today-visits" style="font-size:1.7rem;font-weight:900;color:#d97706;line-height:1.1;">—</div>
+                    </div>
+                </div>
+                <button type="button" onclick="loadVisitorsStats(true)" title="تحديث إحصائيات الزيارات الآن" style="background:rgba(255,255,255,0.8);border:1px solid #f59e0b;color:#92400e;border-radius:8px;padding:6px 10px;font-size:0.8rem;font-weight:700;cursor:pointer;">🔄</button>
+            </div>
+        </div>
+
+        <!-- Modal: Online & Active Subscribers -->
+        <div id="online-subs-modal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.75);backdrop-filter:blur(8px);z-index:99999;align-items:center;justify-content:center;padding:20px;">
+            <div style="background:#fff;border-radius:20px;box-shadow:0 25px 60px rgba(0,0,0,0.25);width:100%;max-width:860px;overflow:hidden;direction:rtl;">
+                <div style="padding:18px 24px;border-bottom:1.5px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+                    <div>
+                        <h3 style="margin:0;font-size:1.15rem;font-weight:800;color:#059669;">🟢 المشتركون المتصلون والنشطون بالموقع</h3>
+                        <p id="online-modal-summary" style="margin:4px 0 0;font-size:0.83rem;color:#64748b;">يتجدد تلقائياً كل 30 ثانية أثناء فتح النافذة</p>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:10px;">
+                        <button type="button" onclick="loadOnlineSubscribers()" style="background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;border-radius:8px;padding:6px 14px;font-size:0.85rem;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:6px;">
+                            <span>🔄</span> تحديث
+                        </button>
+                        <button type="button" onclick="closeOnlineSubscribersModal()" style="background:#f1f5f9;border:none;border-radius:50%;width:36px;height:36px;font-size:1.1rem;cursor:pointer;">✕</button>
+                    </div>
+                </div>
+                <div style="padding:12px 20px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+                    <select id="online-period-filter" onchange="loadOnlineSubscribers()" style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:0.85rem;font-weight:700;background:#fff;">
+                        <option value="10m">آخر 10 دقائق (متصل الآن)</option>
+                        <option value="1h">آخر ساعة</option>
+                        <option value="24h">آخر 24 ساعة</option>
+                    </select>
+                    <select id="online-scope-filter" onchange="loadOnlineSubscribers()" style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:0.85rem;font-weight:700;background:#fff;">
+                        <option value="season">الموسم المختار</option>
+                        <option value="all">كل المواسم</option>
+                    </select>
+                    <select id="online-category-filter" onchange="renderOnlineSubscribersTable()" style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:0.85rem;font-weight:700;background:#fff;">
+                        <option value="">كل الفئات</option>
+                    </select>
+                    <input type="text" id="online-search-input" oninput="renderOnlineSubscribersTable()" placeholder="🔍 بحث بالاسم أو رقم الحساب أو الجوال..." style="flex:1 1 200px;padding:7px 12px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:0.85rem;background:#fff;">
+                </div>
+                <div id="online-subs-table-wrap" style="padding:16px 20px;max-height:430px;overflow-y:auto;">
+                    <p style="text-align:center;color:#94a3b8;padding:30px 0;">جاري التحميل...</p>
                 </div>
             </div>
         </div>
-        <!-- Modal: Online Subscribers -->
-        <div id="online-subs-modal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.75);backdrop-filter:blur(8px);z-index:99999;align-items:center;justify-content:center;padding:20px;">
-            <div style="background:#fff;border-radius:20px;box-shadow:0 25px 60px rgba(0,0,0,0.25);width:100%;max-width:760px;overflow:hidden;direction:rtl;">
-                <div style="padding:20px 24px;border-bottom:1.5px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;">
+
+        <!-- Modal: Visiting Subscribers -->
+        <div id="visiting-subs-modal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.75);backdrop-filter:blur(8px);z-index:99999;align-items:center;justify-content:center;padding:20px;">
+            <div style="background:#fff;border-radius:20px;box-shadow:0 25px 60px rgba(0,0,0,0.25);width:100%;max-width:900px;overflow:hidden;direction:rtl;">
+                <div style="padding:18px 24px;border-bottom:1.5px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
                     <div>
-                        <h3 style="margin:0;font-size:1.15rem;font-weight:800;color:#059669;">🟢 المشتركون المتصلون الآن</h3>
-                        <p style="margin:4px 0 0;font-size:0.83rem;color:#64748b;">يتجدد تلقائياً كل 30 ثانية</p>
+                        <h3 style="margin:0;font-size:1.15rem;font-weight:800;color:#7c3aed;">👥 متابعة زيارات المشتركين للموقع</h3>
+                        <p id="visiting-modal-summary" style="margin:4px 0 0;font-size:0.83rem;color:#64748b;">عرض وفلترة من زاروا الموقع ومن لم يدخلوه بعد</p>
                     </div>
-                    <div style="display:flex;align-items:center;gap:12px;">
-                        <button onclick="loadOnlineSubscribers()" style="background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;border-radius:8px;padding:6px 14px;font-size:0.85rem;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:6px;">
+                    <div style="display:flex;align-items:center;gap:10px;">
+                        <button type="button" onclick="loadVisitingSubscribers()" style="background:#f5f3ff;color:#7c3aed;border:1px solid #c4b5fd;border-radius:8px;padding:6px 14px;font-size:0.85rem;font-weight:700;cursor:pointer;display:flex;align-items:center;gap:6px;">
                             <span>🔄</span> تحديث
                         </button>
-                        <button onclick="document.getElementById('online-subs-modal').style.display='none'" style="background:#f1f5f9;border:none;border-radius:50%;width:36px;height:36px;font-size:1.1rem;cursor:pointer;">✕</button>
+                        <button type="button" onclick="closeVisitingSubscribersModal()" style="background:#f1f5f9;border:none;border-radius:50%;width:36px;height:36px;font-size:1.1rem;cursor:pointer;">✕</button>
                     </div>
                 </div>
-                <div id="online-subs-table-wrap" style="padding:20px;max-height:420px;overflow-y:auto;">
+                <div style="padding:12px 20px;background:#f8fafc;border-bottom:1px solid #e2e8f0;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+                    <select id="visiting-mode-filter" onchange="loadVisitingSubscribers()" style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:0.85rem;font-weight:700;background:#fff;">
+                        <option value="visited">زاروا الموقع</option>
+                        <option value="never">لم يزوروا الموقع أبداً</option>
+                        <option value="all">جميع المشتركين</option>
+                    </select>
+                    <select id="visiting-scope-filter" onchange="loadVisitingSubscribers()" style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:0.85rem;font-weight:700;background:#fff;">
+                        <option value="season">الموسم المختار</option>
+                        <option value="all">كل المواسم</option>
+                    </select>
+                    <select id="visiting-category-filter" onchange="loadVisitingSubscribers()" style="padding:7px 10px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:0.85rem;font-weight:700;background:#fff;">
+                        <option value="">كل الفئات</option>
+                    </select>
+                    <input type="text" id="visiting-search-input" oninput="debounceVisitingSearch()" placeholder="🔍 بحث بالاسم أو رقم الحساب أو الجوال..." style="flex:1 1 200px;padding:7px 12px;border:1px solid #cbd5e1;border-radius:8px;font-family:inherit;font-size:0.85rem;background:#fff;">
+                </div>
+                <div id="visiting-subs-table-wrap" style="padding:16px 20px;max-height:430px;overflow-y:auto;">
                     <p style="text-align:center;color:#94a3b8;padding:30px 0;">جاري التحميل...</p>
                 </div>
             </div>
@@ -1220,7 +1284,7 @@
             }
         }
     </script>
-    <script src="/static/js/staff_draw.js?v=2.6"></script>
+    <script src="/static/js/staff_draw.js?v=2.7"></script>
     <script src="/static/js/staff_capital.js?v=1.0"></script>
     {% endif %}
     <!-- نظام تسجيل الخروج التلقائي عند عدم النشاط -->
