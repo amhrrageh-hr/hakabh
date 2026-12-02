@@ -27,9 +27,23 @@ class DashboardMixin:
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(16)
 
+        hdr_lay = QHBoxLayout()
         title = QLabel("إحصائيات النظام")
         title.setObjectName("PageTitle")
-        layout.addWidget(title)
+        hdr_lay.addWidget(title)
+        hdr_lay.addStretch()
+
+        btn_refresh_dash = QPushButton("🔄 تحديث الإحصائيات")
+        btn_refresh_dash.setObjectName("PrimaryBtn")
+        btn_refresh_dash.setFixedHeight(36)
+        btn_refresh_dash.clicked.connect(self.refresh_stats)
+        hdr_lay.addWidget(btn_refresh_dash)
+        layout.addLayout(hdr_lay)
+
+        # مؤقت تحديث تلقائي خفيف كل 30 ثانية (يعمل فقط عندما تكون صفحة الإحصائيات مفتوحة)
+        self._dash_auto_timer = QTimer(page)
+        self._dash_auto_timer.timeout.connect(self._safe_auto_refresh_dashboard)
+        self._dash_auto_timer.start(30000)
 
         # Server Control
         server_card = QFrame(); server_card.setObjectName("StatCard")
@@ -125,9 +139,21 @@ class DashboardMixin:
     def copy_link(self):
         QApplication.clipboard().setText(self.public_url)
         ModernDialog(self, "نجاح", "تم نسخ الرابط").exec()
+    def _safe_auto_refresh_dashboard(self):
+        try:
+            if hasattr(self, "content_stack") and hasattr(self, "page_dashboard"):
+                if self.content_stack.currentWidget() is self.page_dashboard:
+                    self.refresh_stats()
+        except Exception:
+            pass
+
     def toggle_reg(self):
         val = "true" if self.reg_switch.isChecked() else "false"
-        self.db.query(db_mod.Setting).filter(db_mod.Setting.key == "registration_open").update({"value": val})
+        row = self.db.query(db_mod.Setting).filter(db_mod.Setting.key == "registration_open").first()
+        if row:
+            row.value = val
+        else:
+            self.db.add(db_mod.Setting(key="registration_open", value=val))
         self.db.commit()
     def refresh_stats(self):
         self._render_dashboard_stats_db()
@@ -214,110 +240,296 @@ class DashboardMixin:
 
         online_count = q_online.scalar() or 0
         sub_visits = q_sub_visits.scalar() or 0
-        site_visits = self.db.query(func.count(db_mod.VisitLog.id)).scalar() or 0
-        total_visits = int(sub_visits) + (int(site_visits) if not season_id else 0)
+        anon_site_visits = self.db.query(func.count(db_mod.VisitLog.id)).filter(
+            db_mod.VisitLog.subscriber_id == None
+        ).scalar() or 0
+        total_visits = int(sub_visits) + int(anon_site_visits)
         visiting_subs = q_visiting_subs.scalar() or 0
 
         cat_counts = dict(q_cat_counts.group_by(db_mod.Subscriber.category).all())
         total_subscribers = q_total_subs.count()
+        cnt_accepted = q_total_subs.filter(db_mod.Subscriber.status == "accepted").count()
+        cnt_pending = q_total_subs.filter(db_mod.Subscriber.status == "pending").count()
+        cnt_excluded = q_total_subs.filter(db_mod.Subscriber.status == "excluded").count()
+        subs_detail = f"مقبول: {cnt_accepted} | معلق: {cnt_pending} | مستبعد: {cnt_excluded}"
+
         items = [
-            ("إجمالي المشتركين", total_subscribers, "#2e7d32", None),
-            ("المتصلون الآن 🟢", online_count, "#10b981", self.show_online_subscribers_dialog),
-            ("إجمالي الزيارات 👁️", total_visits, "#0284c7", None),
-            ("مشتركون زاروا الموقع 👥", visiting_subs, "#8b5cf6", None)
+            ("إجمالي المشتركين", total_subscribers, "#2e7d32", None, subs_detail),
+            ("المتصلون الآن 🟢", online_count, "#10b981", self.show_online_subscribers_dialog, "انقر لفتح الفلاتر وقائمة المتصلين"),
+            ("إجمالي الزيارات 👁️", total_visits, "#0284c7", None, f"مشتركون: {int(sub_visits)} | زوار: {int(anon_site_visits)}"),
+            ("مشتركون زاروا الموقع 👥", visiting_subs, "#8b5cf6", self.show_visiting_subscribers_dialog, "انقر لفرز الزائرين وغير الزائرين"),
         ]
         colors = ["#3b82f6", "#8b5cf6", "#f59e0b", "#ef4444"]
         for i, cat in enumerate(q_cats.all()):
             count = cat_counts.get(cat.name, 0)
-            items.append((cat.name, count, colors[i % len(colors)], None))
+            items.append((cat.name, count, colors[i % len(colors)], None, ""))
 
         cols = 3
-        for idx_card, (title, value, color, click_callback) in enumerate(items):
-            card = QFrame(); card.setObjectName("StatCard"); card.setMinimumHeight(96)
+        for idx_card, (title, value, color, click_callback, sub_hint) in enumerate(items):
+            card = QFrame(); card.setObjectName("StatCard"); card.setMinimumHeight(102)
             card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-            vbox = QVBoxLayout(card); vbox.setContentsMargins(10, 8, 10, 8); vbox.setSpacing(4); vbox.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            vbox = QVBoxLayout(card); vbox.setContentsMargins(10, 8, 10, 8); vbox.setSpacing(3); vbox.setAlignment(Qt.AlignmentFlag.AlignCenter)
             t_lbl = QLabel(title); t_lbl.setObjectName("StatTitle"); t_lbl.setWordWrap(True); t_lbl.setStyleSheet("font-size: 13px; font-weight: bold;"); t_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             vbox.addWidget(t_lbl)
             v_lbl = QLabel(str(value)); v_lbl.setObjectName("StatValue"); v_lbl.setStyleSheet(f"color: {color}; font-size: 22px; font-weight: 800;"); v_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             vbox.addWidget(v_lbl)
+            if sub_hint:
+                h_lbl = QLabel(sub_hint)
+                h_lbl.setWordWrap(True)
+                h_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                h_lbl.setStyleSheet("font-size: 10px; color: #64748b;")
+                vbox.addWidget(h_lbl)
             if click_callback:
                 card.setCursor(Qt.CursorShape.PointingHandCursor)
                 card.mousePressEvent = lambda e, cb=click_callback: cb()
-                card.setToolTip("انقر هنا لعرض قائمة المتصلين حالياً")
+                card.setToolTip(sub_hint or "انقر للتفاصيل")
             self.stats_grid.addWidget(card, idx_card // cols, idx_card % cols)
         for c_i in range(cols):
             self.stats_grid.setColumnStretch(c_i, 1)
 
     def show_online_subscribers_dialog(self):
-        """نافذة منبثقة تفاعلية لعرض المشتركين المتصلين بالموقع في هذه اللحظة"""
-        try:
-            self.db.expire_all()
-        except Exception:
-            pass
-
+        """نافذة تفاعلية بـ فلاتر (المدة، الفئة، البحث السريع، والتحديث) لعرض المشتركين المتصلين والنشطين."""
         season_id = self.get_active_season_id() if hasattr(self, 'get_active_season_id') else None
-        ten_min_ago = db_mod.get_utc_now() - datetime.timedelta(minutes=10)
-        q_online_subs = self.db.query(db_mod.Subscriber).filter(
-            db_mod.Subscriber.last_seen >= ten_min_ago
-        )
-        if season_id and season_id != -1:
-            q_online_subs = q_online_subs.filter(db_mod.Subscriber.season_id == season_id)
-        online_subs = q_online_subs.order_by(db_mod.Subscriber.last_seen.desc()).all()
 
         dlg = QDialog(self)
-        dlg.setWindowTitle("المشتركون المتصلون بالموقع حالياً 🟢")
-        fit_dialog_to_screen(dlg, 720, 480)
+        dlg.setWindowTitle("المشتركون المتصلون والنشطون بالموقع 🟢")
+        fit_dialog_to_screen(dlg, 820, 540)
         dlg.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         layout = QVBoxLayout(dlg)
-        layout.setContentsMargins(25, 25, 25, 25)
-        layout.setSpacing(18)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
 
-        title = QLabel(f"المشتركون المتصلون الآن ({len(online_subs)})")
-        title.setFont(QFont("Tajawal", 13, QFont.Weight.Bold))
-        title.setStyleSheet("color: #059669;")
-        layout.addWidget(title)
+        hdr = QHBoxLayout()
+        lbl_title = QLabel("المشتركون المتصلون الآن (0)")
+        lbl_title.setFont(QFont("Tajawal", 13, QFont.Weight.Bold))
+        lbl_title.setStyleSheet("color: #059669;")
+        hdr.addWidget(lbl_title)
+        hdr.addStretch()
+        btn_ref = QPushButton("🔄 تحديث")
+        btn_ref.setObjectName("PrimaryBtn")
+        hdr.addWidget(btn_ref)
+        layout.addLayout(hdr)
 
-        if not online_subs:
-            empty_lbl = QLabel("لا يوجد مشتركون متصلون بالموقع في هذه اللحظة.")
-            empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            empty_lbl.setStyleSheet("color: #64748b; font-size: 15px; padding: 40px;")
-            layout.addWidget(empty_lbl)
-        else:
-            table = QTableWidget()
-            table.setColumnCount(5)
-            table.setHorizontalHeaderLabels(["الاسم", "رقم الحساب", "رقم الهاتف", "الفئة", "آخر نشاط"])
-            table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-            table.setRowCount(len(online_subs))
-            table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-            table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        # شريط الفلاتر
+        filt_lay = QHBoxLayout()
+        filt_lay.setSpacing(10)
 
+        cb_window = QComboBox()
+        cb_window.addItem("متصل الآن (آخر 10 دقائق)", 10)
+        cb_window.addItem("نشط خلال آخر ساعة", 60)
+        cb_window.addItem("نشط اليوم (آخر 24 ساعة)", 1440)
+        filt_lay.addWidget(QLabel("الفترة:"))
+        filt_lay.addWidget(cb_window)
+
+        cb_cat = QComboBox()
+        cb_cat.addItem("كل الفئات", None)
+        q_c = self.db.query(db_mod.Category)
+        if season_id and season_id != -1:
+            q_c = q_c.filter(db_mod.Category.season_id == season_id)
+        for c in q_c.order_by(db_mod.Category.id.asc()).all():
+            cb_cat.addItem(c.name, c.name)
+        filt_lay.addWidget(QLabel("الفئة:"))
+        filt_lay.addWidget(cb_cat)
+
+        ent_search = QLineEdit()
+        ent_search.setPlaceholderText("بحث بالاسم، الرقم، أو الهاتف...")
+        filt_lay.addWidget(ent_search, 1)
+        layout.addLayout(filt_lay)
+
+        table = QTableWidget()
+        table.setColumnCount(5)
+        table.setHorizontalHeaderLabels(["الاسم", "رقم الحساب", "رقم الهاتف", "الفئة", "آخر نشاط"])
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        layout.addWidget(table)
+
+        lbl_hint = QLabel("💡 انقر نقراً مزدوجاً على أي مشترك لفتح كشف حسابه مباشرة.")
+        lbl_hint.setStyleSheet("font-size: 11px; color: #64748b;")
+        layout.addWidget(lbl_hint)
+
+        def _reload_online():
+            try:
+                self.db.expire_all()
+            except Exception:
+                pass
+            mins_window = cb_window.currentData() or 10
+            sel_cat = cb_cat.currentData()
+            q_txt = ent_search.text().strip().lower()
+            cutoff = db_mod.get_utc_now() - datetime.timedelta(minutes=mins_window)
+
+            q = self.db.query(db_mod.Subscriber).filter(db_mod.Subscriber.last_seen >= cutoff)
+            if season_id and season_id != -1:
+                q = q.filter(db_mod.Subscriber.season_id == season_id)
+            if sel_cat:
+                q = q.filter(db_mod.Subscriber.category == sel_cat)
+            rows = q.order_by(db_mod.Subscriber.last_seen.desc()).all()
+            if q_txt:
+                rows = [
+                    s for s in rows
+                    if q_txt in (s.name or "").lower()
+                    or q_txt in (s.phone or "").lower()
+                    or q_txt in str(s.subscriber_number or "").lower()
+                ]
+
+            lbl_title.setText(f"{cb_window.currentText()} ({len(rows)})")
+            table.setRowCount(len(rows))
             now = db_mod.get_utc_now()
-            for row, s in enumerate(online_subs):
+            for r_idx, s in enumerate(rows):
                 diff_sec = max(0, (now - s.last_seen).total_seconds()) if s.last_seen else 0
                 mins = int(diff_sec // 60)
-                time_str = f"منذ {mins} دقيقة" if mins > 0 else "الآن 🟢"
+                if mins < 1:
+                    time_str = "الآن 🟢"
+                elif mins < 60:
+                    time_str = f"منذ {mins} دقيقة"
+                else:
+                    time_str = f"منذ {mins // 60} ساعة"
 
-                name_item = QTableWidgetItem(f"🟢 {s.name}")
+                name_item = QTableWidgetItem(f"{'🟢' if mins <= 10 else '🟡'} {s.name or '-'}")
+                name_item.setData(Qt.ItemDataRole.UserRole, s.id)
                 name_item.setFont(QFont("Tajawal", 10, QFont.Weight.Bold))
                 num_item = QTableWidgetItem(str(s.subscriber_number or "-"))
                 phone_item = QTableWidgetItem(str(s.phone or "-"))
                 cat_item = QTableWidgetItem(str(s.category or "-"))
                 time_item = QTableWidgetItem(time_str)
+                for it in (name_item, num_item, phone_item, cat_item, time_item):
+                    it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                table.setItem(r_idx, 0, name_item)
+                table.setItem(r_idx, 1, num_item)
+                table.setItem(r_idx, 2, phone_item)
+                table.setItem(r_idx, 3, cat_item)
+                table.setItem(r_idx, 4, time_item)
 
-                for item in [name_item, num_item, phone_item, cat_item, time_item]:
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        def _open_sub_account(row, _col):
+            it = table.item(row, 0)
+            if it and it.data(Qt.ItemDataRole.UserRole):
+                AccountDetailsDialog(dlg, int(it.data(Qt.ItemDataRole.UserRole)), self.db).exec()
 
-                table.setItem(row, 0, name_item)
-                table.setItem(row, 1, num_item)
-                table.setItem(row, 2, phone_item)
-                table.setItem(row, 3, cat_item)
-                table.setItem(row, 4, time_item)
-
-            layout.addWidget(table)
+        cb_window.currentIndexChanged.connect(_reload_online)
+        cb_cat.currentIndexChanged.connect(_reload_online)
+        ent_search.textChanged.connect(_reload_online)
+        btn_ref.clicked.connect(_reload_online)
+        table.cellDoubleClicked.connect(_open_sub_account)
+        _reload_online()
 
         btn_close = QPushButton("إغلاق")
         btn_close.setObjectName("PrimaryBtn")
-        btn_close.setFixedHeight(40)
+        btn_close.setFixedHeight(38)
+        btn_close.clicked.connect(dlg.accept)
+        layout.addWidget(btn_close)
+
+        dlg.exec()
+
+    def show_visiting_subscribers_dialog(self):
+        """نافذة تفاعلية لفرز المشتركين الذين زاروا الموقع مقابل الذين لم يزوروه أبداً."""
+        season_id = self.get_active_season_id() if hasattr(self, 'get_active_season_id') else None
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("متابعة زيارات المشتركين للموقع 👥")
+        fit_dialog_to_screen(dlg, 860, 560)
+        dlg.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        layout = QVBoxLayout(dlg)
+        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setSpacing(12)
+
+        lbl_title = QLabel("زيارات المشتركين للموقع (0)")
+        lbl_title.setFont(QFont("Tajawal", 13, QFont.Weight.Bold))
+        lbl_title.setStyleSheet("color: #6d28d9;")
+        layout.addWidget(lbl_title)
+
+        filt_lay = QHBoxLayout()
+        filt_lay.setSpacing(10)
+
+        cb_visit_mode = QComboBox()
+        cb_visit_mode.addItem("زاروا الموقع 👥", "visited")
+        cb_visit_mode.addItem("لم يزوروا الموقع أبداً 🚫", "never")
+        cb_visit_mode.addItem("الكل", "all")
+        filt_lay.addWidget(QLabel("الزيارة:"))
+        filt_lay.addWidget(cb_visit_mode)
+
+        cb_cat = QComboBox()
+        cb_cat.addItem("كل الفئات", None)
+        q_c = self.db.query(db_mod.Category)
+        if season_id and season_id != -1:
+            q_c = q_c.filter(db_mod.Category.season_id == season_id)
+        for c in q_c.order_by(db_mod.Category.id.asc()).all():
+            cb_cat.addItem(c.name, c.name)
+        filt_lay.addWidget(QLabel("الفئة:"))
+        filt_lay.addWidget(cb_cat)
+
+        ent_search = QLineEdit()
+        ent_search.setPlaceholderText("بحث بالاسم، الرقم، أو الهاتف...")
+        filt_lay.addWidget(ent_search, 1)
+        layout.addLayout(filt_lay)
+
+        table = QTableWidget()
+        table.setColumnCount(6)
+        table.setHorizontalHeaderLabels(["الاسم", "رقم الحساب", "الهاتف", "الفئة", "عدد الزيارات", "آخر ظهور"])
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        layout.addWidget(table)
+
+        def _reload_visits():
+            try:
+                self.db.expire_all()
+            except Exception:
+                pass
+            mode = cb_visit_mode.currentData()
+            sel_cat = cb_cat.currentData()
+            q_txt = ent_search.text().strip().lower()
+
+            q = self.db.query(db_mod.Subscriber)
+            if season_id and season_id != -1:
+                q = q.filter(db_mod.Subscriber.season_id == season_id)
+            if sel_cat:
+                q = q.filter(db_mod.Subscriber.category == sel_cat)
+            if mode == "visited":
+                q = q.filter(func.coalesce(db_mod.Subscriber.visit_count, 0) > 0)
+            elif mode == "never":
+                q = q.filter(func.coalesce(db_mod.Subscriber.visit_count, 0) == 0)
+
+            rows = q.order_by(func.coalesce(db_mod.Subscriber.visit_count, 0).desc(), db_mod.Subscriber.name.asc()).all()
+            if q_txt:
+                rows = [
+                    s for s in rows
+                    if q_txt in (s.name or "").lower()
+                    or q_txt in (s.phone or "").lower()
+                    or q_txt in str(s.subscriber_number or "").lower()
+                ]
+
+            lbl_title.setText(f"{cb_visit_mode.currentText()} ({len(rows)})")
+            table.setRowCount(len(rows))
+            for r_idx, s in enumerate(rows):
+                n_item = QTableWidgetItem(s.name or "-")
+                n_item.setData(Qt.ItemDataRole.UserRole, s.id)
+                last_str = s.last_seen.strftime("%Y-%m-%d %H:%M") if s.last_seen else "لم يسجل دخول"
+                vals = [
+                    n_item,
+                    QTableWidgetItem(str(s.subscriber_number or "-")),
+                    QTableWidgetItem(str(s.phone or "-")),
+                    QTableWidgetItem(str(s.category or "-")),
+                    QTableWidgetItem(str(int(s.visit_count or 0))),
+                    QTableWidgetItem(last_str),
+                ]
+                for c_i, it in enumerate(vals):
+                    it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    table.setItem(r_idx, c_i, it)
+
+        def _open_sub_account(row, _col):
+            it = table.item(row, 0)
+            if it and it.data(Qt.ItemDataRole.UserRole):
+                AccountDetailsDialog(dlg, int(it.data(Qt.ItemDataRole.UserRole)), self.db).exec()
+
+        cb_visit_mode.currentIndexChanged.connect(_reload_visits)
+        cb_cat.currentIndexChanged.connect(_reload_visits)
+        ent_search.textChanged.connect(_reload_visits)
+        table.cellDoubleClicked.connect(_open_sub_account)
+        _reload_visits()
+
+        btn_close = QPushButton("إغلاق")
+        btn_close.setObjectName("PrimaryBtn")
+        btn_close.setFixedHeight(38)
         btn_close.clicked.connect(dlg.accept)
         layout.addWidget(btn_close)
 
