@@ -563,8 +563,178 @@
             ctx.restore();
         }
 
+        let _webDrawFlow = {
+            drawType: '',
+            period: 1,
+            categories: [],
+            currentIndex: 0,
+            allWinners: []
+        };
+
         async function startDrawAnimation(drawType, period = 1) {
             const overlay = document.getElementById('draw-modal-overlay');
+            const modalTitle = document.getElementById('draw-modal-title');
+            const reportStage = document.getElementById('draw-report-stage');
+            const wheelStage = document.getElementById('draw-wheel-stage');
+            const finalStage = document.getElementById('draw-final-stage');
+            const modalFooter = document.getElementById('draw-modal-footer');
+            const closeBtn = document.getElementById('btn-close-draw-modal');
+
+            overlay.style.display = 'flex';
+            modalTitle.textContent = `📋 تجهيز تقرير السحب: ${drawType}`;
+            if (reportStage) {
+                reportStage.style.display = 'block';
+                reportStage.innerHTML = '<p style="text-align:center;color:#a7f3d0;padding:30px 0;">⏳ جاري تجهيز تقارير الفئات والمجموعات...</p>';
+            }
+            if (wheelStage) wheelStage.style.display = 'none';
+            if (finalStage) finalStage.style.display = 'none';
+            if (modalFooter) modalFooter.style.display = 'none';
+            if (closeBtn) closeBtn.style.display = 'block';
+
+            try {
+                const selectedCat = drawState.selectedCategory === 'الكل' ? '' : (drawState.selectedCategory || '');
+                const qs = new URLSearchParams({ draw_type: drawType, period: String(period || 1) });
+                if (selectedCat) qs.set('category', selectedCat);
+
+                const res = await fetch(`/api/v1/draw/pre-report?${qs.toString()}`);
+                const data = await res.json();
+                if (!res.ok) {
+                    overlay.style.display = 'none';
+                    showDrawAlert(data.detail || 'تعذر تجهيز تقرير السحب', 'danger');
+                    return;
+                }
+
+                const cats = data.categories || [];
+                if (cats.length === 0) {
+                    overlay.style.display = 'none';
+                    showDrawAlert(`لا توجد فئات أو مجموعات متاحة لإجراء '${drawType}' حالياً.`, 'info');
+                    return;
+                }
+
+                _webDrawFlow = {
+                    drawType: drawType,
+                    period: period || 1,
+                    categories: cats,
+                    currentIndex: 0,
+                    allWinners: []
+                };
+
+                renderDrawReportStep();
+            } catch (err) {
+                overlay.style.display = 'none';
+                showDrawAlert('حدث خطأ في الاتصال أثناء تجهيز تقرير السحب.', 'danger');
+            }
+        }
+
+        function renderDrawReportStep() {
+            const reportStage = document.getElementById('draw-report-stage');
+            const wheelStage = document.getElementById('draw-wheel-stage');
+            const finalStage = document.getElementById('draw-final-stage');
+            const modalTitle = document.getElementById('draw-modal-title');
+            const modalFooter = document.getElementById('draw-modal-footer');
+            const printCertBtn = document.getElementById('btn-draw-print-cert');
+            const nextBtn = document.getElementById('btn-draw-next-step');
+            const closeBtn = document.getElementById('btn-close-draw-modal');
+
+            const idx = _webDrawFlow.currentIndex;
+            const total = _webDrawFlow.categories.length;
+            const cat = _webDrawFlow.categories[idx];
+            if (!cat) {
+                renderDrawFinalSummary();
+                return;
+            }
+
+            if (reportStage) reportStage.style.display = 'block';
+            if (wheelStage) wheelStage.style.display = 'none';
+            if (finalStage) finalStage.style.display = 'none';
+            if (closeBtn) closeBtn.style.display = 'block';
+            if (modalFooter) modalFooter.style.display = 'flex';
+            if (printCertBtn) printCertBtn.style.display = 'none';
+
+            const periodSuffix = (_webDrawFlow.drawType === 'الجائزة الكبرى' && _webDrawFlow.period > 1)
+                ? ` — الفترة ${_webDrawFlow.period}` : '';
+            modalTitle.textContent = `📋 تقرير ما قبل السحب (${idx + 1} / ${total}): ${cat.category_name}${periodSuffix}`;
+
+            const qual = cat.qualified || [];
+            const prev = cat.previous_winners || [];
+            const excl = cat.excluded || [];
+            const winnersCount = cat.winners_per_category || 1;
+            const isExcludedDraw = _webDrawFlow.drawType === 'قرعة المستبعدين';
+
+            const qualHtml = qual.length > 0
+                ? qual.map(s => `<span style="display:inline-block;background:rgba(16,185,129,0.2);border:1px solid #10b981;color:#a7f3d0;border-radius:8px;padding:4px 10px;margin:3px;font-size:0.82rem;font-weight:700;">${_escHtml(s.number)} — ${_escHtml(s.name)}${isExcludedDraw ? ` (${Number(s.paid_amount || 0).toLocaleString()} ر.ي)` : ''}</span>`).join('')
+                : '<p style="color:#94a3b8;font-size:0.85rem;margin:6px 0;">لا يوجد مشتركون مؤهلون في هذه الفئة/المجموعة.</p>';
+
+            const prevHtml = prev.length > 0
+                ? prev.map(s => `<div style="font-size:0.82rem;color:#fde68a;padding:3px 0;border-bottom:1px dashed rgba(255,255,255,0.08);">🏆 <strong>${_escHtml(s.number)}</strong> — ${_escHtml(s.name)} <span style="color:#cbd5e1;">(${_escHtml(s.won_info)})</span></div>`).join('')
+                : '<p style="color:#94a3b8;font-size:0.82rem;margin:4px 0;">لا يوجد فائزون سابقون.</p>';
+
+            const exclHtml = excl.length > 0
+                ? excl.map(s => `<div style="font-size:0.82rem;color:#fca5a5;padding:3px 0;border-bottom:1px dashed rgba(255,255,255,0.08);">❌ <strong>${_escHtml(s.number)}</strong> — ${_escHtml(s.name)} <span style="color:#cbd5e1;">(${_escHtml(s.reason)})</span></div>`).join('')
+                : '<p style="color:#94a3b8;font-size:0.82rem;margin:4px 0;">لا يوجد مستبعدون.</p>';
+
+            reportStage.innerHTML = `
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+                    <div style="font-size:0.95rem;font-weight:800;color:#fde047;">
+                        🎯 ${_escHtml(_webDrawFlow.drawType)} — ${_escHtml(cat.category_name)}
+                        <span style="font-size:0.8rem;color:#a7f3d0;margin-right:8px;">(عدد الفائزين المطلوب: ${winnersCount})</span>
+                    </div>
+                    <button type="button" onclick="printCurrentCategoryPreReport()" style="background:rgba(255,255,255,0.12);color:#fde047;border:1px solid rgba(250,204,21,0.4);border-radius:8px;padding:5px 12px;font-size:0.8rem;font-weight:700;cursor:pointer;">🖨️ طباعة التقرير</button>
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px;text-align:center;">
+                    <div style="background:rgba(16,185,129,0.16);border:1px solid #10b981;border-radius:10px;padding:10px;">
+                        <div style="font-size:1.35rem;font-weight:900;color:#4ade80;">${qual.length}</div>
+                        <div style="font-size:0.78rem;color:#a7f3d0;">مؤهلون للسحب</div>
+                    </div>
+                    <div style="background:rgba(245,158,11,0.16);border:1px solid #f59e0b;border-radius:10px;padding:10px;">
+                        <div style="font-size:1.35rem;font-weight:900;color:#fbbf24;">${prev.length}</div>
+                        <div style="font-size:0.78rem;color:#fde68a;">فائزون سابقاً</div>
+                    </div>
+                    <div style="background:rgba(239,68,68,0.16);border:1px solid #ef4444;border-radius:10px;padding:10px;">
+                        <div style="font-size:1.35rem;font-weight:900;color:#f87171;">${excl.length}</div>
+                        <div style="font-size:0.78rem;color:#fca5a5;">خارج القرعة</div>
+                    </div>
+                </div>
+                <div style="background:rgba(0,0,0,0.28);border:1px solid rgba(16,185,129,0.35);border-radius:12px;padding:10px 12px;margin-bottom:10px;max-height:140px;overflow-y:auto;">
+                    <div style="font-size:0.85rem;font-weight:800;color:#4ade80;margin-bottom:6px;">✅ المؤهلون للدخول في العجلة (${qual.length}):</div>
+                    <div>${qualHtml}</div>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                    <div style="background:rgba(0,0,0,0.25);border:1px solid rgba(245,158,11,0.3);border-radius:12px;padding:10px 12px;max-height:130px;overflow-y:auto;">
+                        <div style="font-size:0.82rem;font-weight:800;color:#fbbf24;margin-bottom:4px;">🏆 الفائزون سابقاً (${prev.length}):</div>
+                        ${prevHtml}
+                    </div>
+                    <div style="background:rgba(0,0,0,0.25);border:1px solid rgba(239,68,68,0.3);border-radius:12px;padding:10px 12px;max-height:130px;overflow-y:auto;">
+                        <div style="font-size:0.82rem;font-weight:800;color:#f87171;margin-bottom:4px;">🚫 الخارجون من القرعة (${excl.length}):</div>
+                        ${exclHtml}
+                    </div>
+                </div>
+            `;
+
+            if (nextBtn) {
+                nextBtn.style.display = 'inline-flex';
+                if (qual.length > 0) {
+                    nextBtn.textContent = `🎡 بدء السحب لـ (${cat.category_name})`;
+                    nextBtn.onclick = () => spinWheelForCurrentCategory();
+                } else if (idx + 1 < total) {
+                    nextBtn.textContent = '⏭️ لا يوجد مؤهلون — الفئة/المجموعة التالية';
+                    nextBtn.onclick = () => advanceDrawFlowStep();
+                } else {
+                    nextBtn.textContent = '📋 عرض التقرير النهائي';
+                    nextBtn.onclick = () => renderDrawFinalSummary();
+                }
+            }
+        }
+
+        async function spinWheelForCurrentCategory() {
+            const idx = _webDrawFlow.currentIndex;
+            const total = _webDrawFlow.categories.length;
+            const cat = _webDrawFlow.categories[idx];
+            if (!cat) return;
+
+            const reportStage = document.getElementById('draw-report-stage');
+            const wheelStage = document.getElementById('draw-wheel-stage');
+            const finalStage = document.getElementById('draw-final-stage');
             const modalTitle = document.getElementById('draw-modal-title');
             const rollerNum = document.getElementById('roller-number');
             const rollerName = document.getElementById('roller-name');
@@ -573,40 +743,42 @@
             const resultCard = document.getElementById('winner-result-card');
             const modalFooter = document.getElementById('draw-modal-footer');
             const closeBtn = document.getElementById('btn-close-draw-modal');
+            const printCertBtn = document.getElementById('btn-draw-print-cert');
+            const nextBtn = document.getElementById('btn-draw-next-step');
 
-            overlay.style.display = 'flex';
-            modalTitle.textContent = `🎡 جاري السحب على: ${drawType}`;
-            statusText.textContent = 'يتم الآن تدوير عجلة هكبة المليون لاختيار الفائز...';
+            if (reportStage) reportStage.style.display = 'none';
+            if (finalStage) finalStage.style.display = 'none';
+            if (wheelStage) wheelStage.style.display = 'block';
+            modalTitle.textContent = `🎡 السحب (${idx + 1}/${total}): ${_webDrawFlow.drawType} — ${cat.category_name}`;
+            statusText.textContent = `يتم الآن تدوير العجلة لاختيار الفائز في (${cat.category_name})...`;
             statusText.style.color = '#a7f3d0';
             resultCard.style.display = 'none';
             resultCard.innerHTML = '';
             modalFooter.style.display = 'none';
             closeBtn.style.display = 'none';
 
-            // تعبئة العجلة بأرقام المؤهلين فقط
-            const candNums = (drawState.currentCandidates || []).map(c => String(c.number || '').trim()).filter(Boolean);
+            // تعبئة العجلة بأرقام مؤهلي هذه الفئة/المجموعة فقط
+            const catCandidates = cat.qualified || [];
+            const candNums = catCandidates.map(c => String(c.number || '').trim()).filter(Boolean);
             if (candNums.length > 0) {
                 setWheelSegments(candNums);
             }
             drawLuxuryPrizeWheel(currentWheelRotationDeg, 0, -1);
 
             try {
-                const selectedCat = drawState.selectedCategory === 'الكل' ? null : drawState.selectedCategory;
                 const res = await fetch('/api/v1/draw/perform', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({
-                        draw_type: drawType,
-                        category: selectedCat,
-                        period: period
+                        draw_type: _webDrawFlow.drawType,
+                        category: cat.category_name,
+                        period: _webDrawFlow.period
                     })
                 });
-
                 const data = await res.json();
-
                 if (!res.ok) {
-                    overlay.style.display = 'none';
-                    showDrawAlert(data.detail || 'تعذر إجراء السحب', 'danger');
+                    showDrawAlert(data.detail || 'تعذر إجراء السحب لهذه الفئة', 'danger');
+                    renderDrawReportStep();
                     return;
                 }
 
@@ -614,8 +786,8 @@
                 if (winners.length > 0) {
                     const firstW = winners[0];
                     drawState.lastPerformedWinner = firstW;
+                    _webDrawFlow.allWinners.push(...winners);
 
-                    // التأكد من وجود رقم الفائز ضمن قطاعات العجلة وتوجيهها بدقة نحوه
                     const winNumStr = String(firstW.subscriber_number || '').trim();
                     if (winNumStr && !WHEEL_SEGMENTS.includes(winNumStr)) {
                         setWheelSegments([...WHEEL_SEGMENTS.filter(x => x !== '---'), winNumStr]);
@@ -625,8 +797,8 @@
                     const targetMod = (-(winSegIdx - 0.5) * segDeg % 360 + 360) % 360;
                     const startDeg = currentWheelRotationDeg % 360;
                     const delta = (targetMod - startDeg + 360) % 360;
-                    const totalTargetDeg = startDeg + 360 * 7 + delta;
-                    const spinDurationMs = 4400;
+                    const totalTargetDeg = startDeg + 360 * 6 + delta;
+                    const spinDurationMs = 4000;
                     const t0 = performance.now();
                     let lastTickSeg = -1;
 
@@ -643,10 +815,10 @@
                                 lastTickSeg = segUnderPtr;
                                 ptrDeflect = -14 * Math.min(1, (1 - eased) * 2.4 + 0.18);
                                 const shownNum = WHEEL_SEGMENTS[segUnderPtr];
-                                const matchedCand = (drawState.currentCandidates || []).find(c => String(c.number || '').trim() === shownNum);
+                                const matchedCand = catCandidates.find(c => String(c.number || '').trim() === shownNum);
                                 rollerNum.textContent = shownNum;
                                 rollerName.textContent = matchedCand ? matchedCand.name : `رقم المشترك: ${shownNum}`;
-                                rollerCat.textContent = matchedCand ? `الفئة: ${matchedCand.category}` : `الفئة: ${firstW.category || '-'}`;
+                                rollerCat.textContent = `الفئة/المجموعة: ${cat.category_name}`;
                             }
 
                             drawLuxuryPrizeWheel(curDeg, ptrDeflect, p >= 1 ? winSegIdx : -1);
@@ -659,26 +831,25 @@
                         requestAnimationFrame(stepFrame);
                     });
 
-                    rollerNum.textContent = firstW.subscriber_number;
-                    rollerName.textContent = `رقم المشترك: ${firstW.subscriber_number}`;
-                    rollerCat.textContent = `الفئة: ${firstW.category}`;
-                    statusText.textContent = '🎉 مبروك! تم اختيار الفائز وحفظ النتيجة بقاعدة البيانات.';
+                    rollerNum.textContent = winners.map(w => w.subscriber_number).join(' ، ');
+                    rollerName.textContent = winners.map(w => w.subscriber_name).join(' ، ');
+                    rollerCat.textContent = `الفئة/المجموعة: ${cat.category_name}`;
+                    statusText.textContent = `🎉 مبروك! تم اختيار ${winners.length} فائز(ين) لـ (${cat.category_name}) وحفظ النتيجة.`;
                     statusText.style.color = '#4ade80';
 
-                    // Confetti Fanfare
                     triggerConfetti();
 
-                    // Render Celebration Card inside Modal
                     resultCard.innerHTML = `
-                        <div style="background: rgba(16, 185, 129, 0.12); border: 1px solid #10b981; border-radius: 12px; padding: 14px; text-align: right; margin-top: 10px;">
+                        <div style="background: rgba(16, 185, 129, 0.14); border: 1px solid #10b981; border-radius: 12px; padding: 14px; text-align: right; margin-top: 10px;">
                             <div style="color: #facc15; font-size: 1.05rem; font-weight: 800; margin-bottom: 8px; text-align: center;">
-                                🏆 بطاقة الفائز الرسمية
+                                🏆 فائزو (${_escHtml(cat.category_name)})
                             </div>
                             ${winners.map(w => `
-                                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 0.84rem; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 6px; margin-bottom: 6px;">
-                                    <div><span style="color: #94a3b8;">رقم المشترك:</span> <strong style="color: #4ade80;">${w.subscriber_number}</strong></div>
-                                    <div><span style="color: #94a3b8;">الفئة المالية:</span> <span>${w.category}</span></div>
-                                    <div><span style="color: #94a3b8;">نوع السحب:</span> <span style="color: #facc15;">${w.draw_name}</span></div>
+                                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 0.85rem; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 6px; margin-bottom: 6px;">
+                                    <div><span style="color: #94a3b8;">الاسم:</span> <strong style="color: #f8fafc;">${_escHtml(w.subscriber_name)}</strong></div>
+                                    <div><span style="color: #94a3b8;">رقم المشترك:</span> <strong style="color: #4ade80;">${_escHtml(w.subscriber_number)}</strong></div>
+                                    <div><span style="color: #94a3b8;">الفئة/المجموعة:</span> <span>${_escHtml(w.category)}</span></div>
+                                    <div><span style="color: #94a3b8;">نوع السحب:</span> <span style="color: #facc15;">${_escHtml(w.draw_name)}</span></div>
                                 </div>
                             `).join('')}
                         </div>
@@ -686,14 +857,124 @@
                     resultCard.style.display = 'block';
                     modalFooter.style.display = 'flex';
                     closeBtn.style.display = 'block';
+                    if (printCertBtn) printCertBtn.style.display = 'inline-flex';
+                    if (nextBtn) {
+                        nextBtn.style.display = 'inline-flex';
+                        if (idx + 1 < total) {
+                            nextBtn.textContent = `➡️ الفئة/المجموعة التالية (${idx + 2}/${total})`;
+                            nextBtn.onclick = () => advanceDrawFlowStep();
+                        } else {
+                            nextBtn.textContent = '📋 عرض التقرير النهائي للفائزين';
+                            nextBtn.onclick = () => renderDrawFinalSummary();
+                        }
+                    }
 
-                    // Update main screen counts & statistics
                     loadAllDrawStats(false);
                 }
             } catch (err) {
-                overlay.style.display = 'none';
-                showDrawAlert("حدث خطأ في الاتصال أثناء إجراء السحب.", "danger");
+                showDrawAlert('حدث خطأ في الاتصال أثناء إجراء السحب.', 'danger');
+                renderDrawReportStep();
             }
+        }
+
+        function advanceDrawFlowStep() {
+            _webDrawFlow.currentIndex += 1;
+            if (_webDrawFlow.currentIndex < _webDrawFlow.categories.length) {
+                renderDrawReportStep();
+            } else {
+                renderDrawFinalSummary();
+            }
+        }
+
+        function renderDrawFinalSummary() {
+            const reportStage = document.getElementById('draw-report-stage');
+            const wheelStage = document.getElementById('draw-wheel-stage');
+            const finalStage = document.getElementById('draw-final-stage');
+            const modalTitle = document.getElementById('draw-modal-title');
+            const modalFooter = document.getElementById('draw-modal-footer');
+            const printCertBtn = document.getElementById('btn-draw-print-cert');
+            const nextBtn = document.getElementById('btn-draw-next-step');
+            const closeBtn = document.getElementById('btn-close-draw-modal');
+
+            if (reportStage) reportStage.style.display = 'none';
+            if (wheelStage) wheelStage.style.display = 'none';
+            if (finalStage) finalStage.style.display = 'block';
+            if (modalFooter) modalFooter.style.display = 'flex';
+            if (closeBtn) closeBtn.style.display = 'block';
+            if (printCertBtn) printCertBtn.style.display = _webDrawFlow.allWinners.length > 0 ? 'inline-flex' : 'none';
+            if (nextBtn) nextBtn.style.display = 'none';
+
+            modalTitle.textContent = `🏆 التقرير النهائي للفائزين — ${_webDrawFlow.drawType}`;
+
+            const winners = _webDrawFlow.allWinners || [];
+            if (winners.length === 0) {
+                finalStage.innerHTML = '<p style="text-align:center;color:#cbd5e1;padding:30px 0;">لم يتم اختيار أي فائزين في هذه الجولة.</p>';
+                return;
+            }
+
+            finalStage.innerHTML = `
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+                    <div style="color:#4ade80;font-weight:800;font-size:0.95rem;">إجمالي الفائزين في هذا السحب: ${winners.length}</div>
+                    <button type="button" onclick="printFinalDrawReport()" style="background:rgba(255,255,255,0.12);color:#fde047;border:1px solid rgba(250,204,21,0.4);border-radius:8px;padding:6px 14px;font-size:0.82rem;font-weight:700;cursor:pointer;">🖨️ طباعة التقرير النهائي</button>
+                </div>
+                <table style="width:100%;border-collapse:collapse;font-size:0.86rem;background:rgba(0,0,0,0.25);border-radius:10px;overflow:hidden;">
+                    <thead>
+                        <tr style="background:rgba(250,204,21,0.16);color:#fde047;">
+                            <th style="padding:8px 10px;">الفئة / المجموعة</th>
+                            <th style="padding:8px 10px;">رقم المشترك</th>
+                            <th style="padding:8px 10px;">الاسم</th>
+                            <th style="padding:8px 10px;">نوع السحب</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${winners.map(w => `
+                            <tr style="border-bottom:1px solid rgba(255,255,255,0.08);">
+                                <td style="padding:8px 10px;color:#a7f3d0;font-weight:700;">${_escHtml(w.category)}</td>
+                                <td style="padding:8px 10px;color:#4ade80;font-weight:800;">${_escHtml(w.subscriber_number)}</td>
+                                <td style="padding:8px 10px;color:#f8fafc;">${_escHtml(w.subscriber_name)}</td>
+                                <td style="padding:8px 10px;color:#fde68a;">${_escHtml(w.draw_name)}</td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            `;
+        }
+
+        function printCurrentCategoryPreReport() {
+            const cat = _webDrawFlow.categories[_webDrawFlow.currentIndex];
+            if (!cat) return;
+            const w = window.open('', '', 'width=820,height=650');
+            if (!w) return;
+            w.document.write(`
+                <html lang="ar" dir="rtl"><head><title>تقرير ما قبل السحب - ${_escHtml(cat.category_name)}</title>
+                <style>body{font-family:Tajawal,Arial,sans-serif;padding:24px;color:#0f172a;} h2{color:#065f46;} .sec{margin-top:16px;border:1px solid #cbd5e1;border-radius:10px;padding:12px;} li{margin:4px 0;}</style>
+                </head><body>
+                <h2>تقرير ما قبل السحب — ${_escHtml(_webDrawFlow.drawType)}</h2>
+                <p><strong>الفئة / المجموعة:</strong> ${_escHtml(cat.category_name)} | <strong>المؤهلون:</strong> ${(cat.qualified || []).length} | <strong>فازوا سابقاً:</strong> ${(cat.previous_winners || []).length} | <strong>خارج القرعة:</strong> ${(cat.excluded || []).length}</p>
+                <div class="sec"><h3>✅ المؤهلون للسحب</h3><ul>${(cat.qualified || []).map(s => `<li>${_escHtml(s.number)} — ${_escHtml(s.name)}</li>`).join('') || '<li>لا يوجد</li>'}</ul></div>
+                <div class="sec"><h3>🏆 الفائزون سابقاً</h3><ul>${(cat.previous_winners || []).map(s => `<li>${_escHtml(s.number)} — ${_escHtml(s.name)} (${_escHtml(s.won_info)})</li>`).join('') || '<li>لا يوجد</li>'}</ul></div>
+                <div class="sec"><h3>🚫 الخارجون من القرعة</h3><ul>${(cat.excluded || []).map(s => `<li>${_escHtml(s.number)} — ${_escHtml(s.name)} (${_escHtml(s.reason)})</li>`).join('') || '<li>لا يوجد</li>'}</ul></div>
+                <script>window.print();</script></body></html>
+            `);
+            w.document.close();
+        }
+
+        function printFinalDrawReport() {
+            const winners = _webDrawFlow.allWinners || [];
+            if (!winners.length) return;
+            const w = window.open('', '', 'width=820,height=600');
+            if (!w) return;
+            w.document.write(`
+                <html lang="ar" dir="rtl"><head><title>التقرير النهائي للفائزين</title>
+                <style>body{font-family:Tajawal,Arial,sans-serif;padding:24px;color:#0f172a;} table{width:100%;border-collapse:collapse;margin-top:14px;} th,td{border:1px solid #cbd5e1;padding:8px 10px;text-align:right;} th{background:#f1f5f9;}</style>
+                </head><body>
+                <h2>🏆 التقرير النهائي للفائزين — ${_escHtml(_webDrawFlow.drawType)}</h2>
+                <table><thead><tr><th>الفئة / المجموعة</th><th>رقم المشترك</th><th>الاسم</th><th>نوع السحب</th><th>التاريخ</th></tr></thead><tbody>
+                ${winners.map(x => `<tr><td>${_escHtml(x.category)}</td><td>${_escHtml(x.subscriber_number)}</td><td>${_escHtml(x.subscriber_name)}</td><td>${_escHtml(x.draw_name)}</td><td>${_escHtml(x.draw_date || '')}</td></tr>`).join('')}
+                </tbody></table>
+                <script>window.print();</script></body></html>
+            `);
+            w.document.close();
         }
 
         function closeDrawModal() {

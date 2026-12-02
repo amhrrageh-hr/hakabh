@@ -1227,30 +1227,40 @@
             </div>
         </div>
 
-        <!-- ── MODAL: Live Draw Animation & Winner Display ── -->
+        <!-- ── MODAL: Live Draw Animation, Per-Category Report & Winner Display ── -->
         <div id="draw-modal-overlay" class="modal-overlay-custom">
-            <div class="modal-box-custom modal-box-dark" style="max-width: 640px; background: radial-gradient(circle at center, #06351d 0%, #031c0f 65%, #010b06 100%); border: 2px solid #ca8a04;">
+            <div class="modal-box-custom modal-box-dark" style="max-width: 760px; max-height: 92vh; overflow-y: auto; background: radial-gradient(circle at center, #06351d 0%, #031c0f 65%, #010b06 100%); border: 2px solid #ca8a04;">
                 <div class="modal-header-custom" style="border-bottom: 1px solid rgba(250, 204, 21, 0.25);">
                     <h3 id="draw-modal-title" style="margin: 0; font-size: 1.15rem; font-weight: 800; color: #fde047;">🎡 جاري إجراء القرعة...</h3>
                     <button type="button" id="btn-close-draw-modal" onclick="closeDrawModal()" style="display: none; background: none; border: none; font-size: 1.4rem; cursor: pointer; color: #fde047;">&times;</button>
                 </div>
                 <div class="modal-body-custom" style="text-align: center; padding: 14px 20px;">
-                    <div style="display: flex; justify-content: center; align-items: center; margin-bottom: 10px;">
-                        <canvas id="luxury-prize-wheel-canvas" width="460" height="460" style="max-width: 100%; height: auto; border-radius: 22px; box-shadow: 0 12px 35px rgba(0,0,0,0.65);"></canvas>
+                    <!-- Stage 1: Per-Category/Group Pre-Draw Report -->
+                    <div id="draw-report-stage" style="display: none; text-align: right; color: #f8fafc;"></div>
+
+                    <!-- Stage 2: Luxury Wheel Spin -->
+                    <div id="draw-wheel-stage">
+                        <div style="display: flex; justify-content: center; align-items: center; margin-bottom: 10px;">
+                            <canvas id="luxury-prize-wheel-canvas" width="460" height="460" style="max-width: 100%; height: auto; border-radius: 22px; box-shadow: 0 12px 35px rgba(0,0,0,0.65);"></canvas>
+                        </div>
+                        <div class="roller-arena-box" style="padding: 10px 16px; margin-bottom: 10px; background: rgba(4, 47, 29, 0.85); border: 2px solid #eab308; border-radius: 14px;">
+                            <div id="roller-number" class="roller-number-val" style="font-size: 1.8rem; color: #fef08a;">---</div>
+                            <div id="roller-name" class="roller-name-val" style="font-size: 0.95rem; color: #a7f3d0;">جاري التدوير...</div>
+                            <div id="roller-cat" class="roller-cat-val" style="font-size: 0.85rem; color: #cbd5e1;">-</div>
+                        </div>
+                        <div id="roller-status-text" style="text-align: center; color: #a7f3d0; font-size: 0.92rem; font-weight: 700; margin-bottom: 12px;">
+                            يتم الآن تدوير عجلة هكبة المليون لاختيار الفائز...
+                        </div>
+                        <div id="winner-result-card" style="display: none;"></div>
                     </div>
-                    <div class="roller-arena-box" style="padding: 10px 16px; margin-bottom: 10px; background: rgba(4, 47, 29, 0.85); border: 2px solid #eab308; border-radius: 14px;">
-                        <div id="roller-number" class="roller-number-val" style="font-size: 1.8rem; color: #fef08a;">---</div>
-                        <div id="roller-name" class="roller-name-val" style="font-size: 0.95rem; color: #a7f3d0;">جاري التدوير...</div>
-                        <div id="roller-cat" class="roller-cat-val" style="font-size: 0.85rem; color: #cbd5e1;">-</div>
-                    </div>
-                    <div id="roller-status-text" style="text-align: center; color: #a7f3d0; font-size: 0.92rem; font-weight: 700; margin-bottom: 12px;">
-                        يتم الآن تدوير عجلة هكبة المليون لاختيار الفائز...
-                    </div>
-                    <div id="winner-result-card" style="display: none;"></div>
+
+                    <!-- Stage 3: Final Summary Across All Drawn Categories/Groups -->
+                    <div id="draw-final-stage" style="display: none; text-align: right; color: #f8fafc;"></div>
                 </div>
-                <div class="modal-footer-custom" id="draw-modal-footer" style="display: none;">
+                <div class="modal-footer-custom" id="draw-modal-footer" style="display: none; flex-wrap: wrap; gap: 8px;">
                     <button type="button" class="btn-compact btn-outline" onclick="closeDrawModal()">إغلاق</button>
-                    <button type="button" class="btn-compact btn-primary" onclick="printWinnerCertificate()">🖨️ طباعة إشعار الفائز</button>
+                    <button type="button" id="btn-draw-print-cert" class="btn-compact btn-primary" onclick="printWinnerCertificate()">🖨️ طباعة إشعار الفائز</button>
+                    <button type="button" id="btn-draw-next-step" class="btn-compact btn-grand" style="display: none;" onclick="advanceDrawFlowStep()">➡️ التالي</button>
                 </div>
             </div>
         </div>
@@ -1284,7 +1294,7 @@
             }
         }
     </script>
-    <script src="/static/js/staff_draw.js?v=2.7"></script>
+    <script src="/static/js/staff_draw.js?v=2.8"></script>
     <script src="/static/js/staff_capital.js?v=1.0"></script>
     {% endif %}
     <!-- نظام تسجيل الخروج التلقائي عند عدم النشاط -->

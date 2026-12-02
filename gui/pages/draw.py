@@ -963,6 +963,23 @@ class DrawMixin:
         self.draw_stats_layout.addWidget(stats_title)
         lay1.addWidget(stats_frame)
 
+        # شريط تحديد نطاق السحب (كل الفئات والمجموعات أو فئة/مجموعة محددة)
+        scope_bar = QFrame(); scope_bar.setObjectName("StatCard")
+        scope_lay = QHBoxLayout(scope_bar); scope_lay.setContentsMargins(16, 12, 16, 12); scope_lay.setSpacing(12)
+        scope_lbl = QLabel("🎯 نطاق السحب (الفئة / المجموعة):")
+        scope_lbl.setStyleSheet(f"font-size: 14px; font-weight: bold; {title_green}")
+        self.combo_draw_target_scope = QComboBox()
+        self.combo_draw_target_scope.setMinimumWidth(260)
+        self.combo_draw_target_scope.setFixedHeight(38)
+        self.combo_draw_target_scope.addItem("كل الفئات والمجموعات (بالتسلسل)", None)
+        scope_hint = QLabel("اختر مجموعة محددة لسحب قرعتها وحدها، أو اتركه على الكل لسحب كل فئة ومجموعة بالتسلسل.")
+        scope_hint.setStyleSheet(f"font-size: 12px; {lbl_muted}")
+        scope_hint.setWordWrap(True)
+        scope_lay.addWidget(scope_lbl)
+        scope_lay.addWidget(self.combo_draw_target_scope)
+        scope_lay.addWidget(scope_hint, 1)
+        lay1.addWidget(scope_bar)
+
         draw_grid = QGridLayout(); draw_grid.setSpacing(18)
         draws = [
             ("القرعة الاسبوعية", "سحب عشوائي من المشتركين الذين أتموا سداد جميع أقساط الدورة الحالية.", "#2e7d32"),
@@ -1848,14 +1865,15 @@ class DrawMixin:
         if season_id and season_id != -1:
             q_cats = q_cats.filter(db_mod.Category.season_id == season_id)
         cats = q_cats.all()
-        for combo_attr in ['combo_draw_cat_filter', 'combo_draw_ex_cat_filter']:
+        for combo_attr in ['combo_draw_target_scope', 'combo_draw_cat_filter', 'combo_draw_ex_cat_filter']:
             if not hasattr(self, combo_attr):
                 continue
             combo = getattr(self, combo_attr)
             curr = combo.currentData()
             combo.blockSignals(True)
             combo.clear()
-            combo.addItem("كل الفئات", None)
+            all_lbl = "كل الفئات والمجموعات (بالتسلسل)" if combo_attr == 'combo_draw_target_scope' else "كل الفئات"
+            combo.addItem(all_lbl, None)
             for cat in cats:
                 combo.addItem(cat.name, cat.name)
             if curr:
@@ -1868,8 +1886,11 @@ class DrawMixin:
     def _refresh_draw_ex_cycles_filter(self):
         if not hasattr(self, 'combo_draw_ex_cycle_filter'):
             return
+        season_id = self._get_active_season_id_for_draw()
         cat_filter = self.combo_draw_ex_cat_filter.currentData() if hasattr(self, 'combo_draw_ex_cat_filter') else None
         q_cat = self.db.query(db_mod.Category)
+        if season_id and season_id != -1:
+            q_cat = q_cat.filter(db_mod.Category.season_id == season_id)
         if cat_filter:
             q_cat = q_cat.filter(db_mod.Category.name == cat_filter)
         cats = q_cat.all()
@@ -2310,6 +2331,11 @@ class DrawMixin:
             qualified_by_category[cat] = cat_subs
 
         analytics_reports = getattr(self._draw_qual_worker, "analytics", None) or {}
+        target_scope = self.combo_draw_target_scope.currentData() if hasattr(self, 'combo_draw_target_scope') else None
+        if target_scope:
+            qualified_by_category = {k: v for k, v in qualified_by_category.items() if k == target_scope}
+            analytics_reports = {k: v for k, v in analytics_reports.items() if k == target_scope}
+            qualified_subs = [s for s in qualified_subs if s.category == target_scope]
         draw_title = f"{draw_name} (الفترة {selected_period})" if (draw_name == "الجائزة الكبرى" and periods_count > 1) else draw_name
 
         if draw_name in ["القرعة الاسبوعية", "الجائزة التحفيزية"]:
