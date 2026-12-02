@@ -116,10 +116,11 @@
                                 ? '<span style="background:#dcfce7;color:#166534;padding:3px 8px;border-radius:8px;font-weight:700;">تم التسليم ✅</span>'
                                 : '<span style="background:#fef3c7;color:#92400e;padding:3px 8px;border-radius:8px;font-weight:700;">لم يُسلّم ⏳</span>'
                             }</td>
-                            <td>
+                            <td style="display:flex;gap:6px;flex-wrap:wrap;">
                                 <button type="button" onclick="confirmWinnerPayout(${w.id}, ${Number(w.payout_amount || 0)}, ${w.is_received ? 'true' : 'false'})" style="background:#0284c7;color:white;border:none;border-radius:6px;padding:4px 10px;cursor:pointer;font-weight:700;">
                                     ${w.is_received ? 'تعديل الصرف' : '✅ تسليم الجائزة'}
                                 </button>
+                                ${w.is_received ? `<button type="button" onclick="cancelWinnerPayout(${w.id})" style="background:#64748b;color:white;border:none;border-radius:6px;padding:4px 10px;cursor:pointer;font-weight:700;">إلغاء التسليم</button>` : ''}
                             </td>
                         </tr>
                     `).join('');
@@ -206,6 +207,25 @@
             loadCapitalTab();
         } catch (err) {
             alert('حدث خطأ أثناء حفظ التسليم');
+        }
+    };
+
+    window.cancelWinnerPayout = async function (winnerId) {
+        if (!confirm('هل تريد تأكيد إلغاء تسليم الجائزة لهذا الفائز وإعادة المبلغ لصافي السيولة؟')) return;
+        try {
+            const res = await fetch('/api/admin/capital/winners/' + winnerId + '/payout', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ is_received: false }),
+            });
+            const data = await res.json();
+            if (!res.ok || !data.success) {
+                alert(data.error || 'تعذر إلغاء التسليم');
+                return;
+            }
+            loadCapitalTab();
+        } catch (err) {
+            alert('حدث خطأ أثناء إلغاء التسليم');
         }
     };
 })();

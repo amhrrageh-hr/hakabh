@@ -6,7 +6,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 import time
 from typing import Optional
-from sqlalchemy import or_, func
+from sqlalchemy import or_, func, case
 from sqlalchemy.orm import Session
 from contextlib import asynccontextmanager
 import database as db_mod
@@ -2829,13 +2829,28 @@ async def delete_message(msg_id: int, request: Request, db: Session = Depends(ge
 # =====================================================================
 #  إدارة رأس المال في موقع الويب (متاح للمدير فقط - حسب الموسم النشط)
 # =====================================================================
+def _compute_default_winner_payout_web(w, cat_obj) -> float:
+    """حساب المبلغ المستحق الافتراضي للفائز حسب نوع القرعة والفئة (مطابق لسطح المكتب)."""
+    saved_amt = float(w.payout_amount or 0.0)
+    if saved_amt > 0:
+        return saved_amt
+    if not cat_obj:
+        return 0.0
+    draw_t = (w.draw_type or "").strip()
+    if "تحفيزية" in draw_t:
+        return float(cat_obj.amount or 0.0)
+    if cat_obj.prize_amount and float(cat_obj.prize_amount) > 0:
+        return float(cat_obj.prize_amount)
+    return float((cat_obj.amount or 0.0) * (cat_obj.max_installments or 1))
+
+
 @app.get("/api/admin/capital/overview")
 async def admin_capital_overview(
     request: Request,
     category: Optional[str] = None,
     db: Session = Depends(get_db)
 ):
-    """جلب ملخص رأس المال، الفئات، المصاريف، وتسليم الجوائز للموسم النشط (للمدير فقط)."""
+    """جلب ملخص رأس المال، الفئات، المصاريف، وتسليم الجوائز للموسم المختار (موحد محاسبياً مع سطح المكتب)."""
     if not _is_manager(request, db):
         return JSONResponse(status_code=403, content={"error": "صلاحية غير كافية - متاح للمدير فقط"})
 
@@ -2843,35 +2858,77 @@ async def admin_capital_overview(
     season_id = curr_s.id if curr_s else None
     season_name = curr_s.name if curr_s else "الموسم الحالي"
     cat_filter = (category or "").strip()
+    now_val = datetime.datetime.now()
 
-    # 1. الفئات في الموسم النشط
+    # 1. الفئات في الموسم المختار
     q_cats = db.query(db_mod.Category)
     if season_id:
         q_cats = q_cats.filter(db_mod.Category.season_id == season_id)
     all_cats = q_cats.order_by(db_mod.Category.id.asc()).all()
     filtered_cats = [c for c in all_cats if not cat_filter or c.name == cat_filter]
+    cats_map = {c.name: c for c in all_cats}
 
-    # 2. إحصائيات الأقساط للموسم النشط (مع فلتر الفئة إن وجد)
-    q_pay_base = db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0.0)).join(
-        db_mod.Subscriber, db_mod.Payment.subscriber_id == db_mod.Subscriber.id
+    # عدد المشتركين المقبولين لكل فئة
+    q_sub_cnt = db.query(db_mod.Subscriber.category, func.count(db_mod.Subscriber.id)).filter(
+        db_mod.Subscriber.status == "accepted"
     )
     if season_id:
-        q_pay_base = q_pay_base.filter(db_mod.Subscriber.season_id == season_id)
+        q_sub_cnt = q_sub_cnt.filter(db_mod.Subscriber.season_id == season_id)
+    sub_counts_by_cat = dict(q_sub_cnt.group_by(db_mod.Subscriber.category).all())
+
+    season_target_capital = 0.0
+    for c_obj in filtered_cats:
+        s_cnt = int(sub_counts_by_cat.get(c_obj.name, 0))
+        c_inst = max(1, int(c_obj.max_installments or 1))
+        c_cycles = max(1, int(c_obj.max_cycles or 1))
+        season_target_capital += s_cnt * float(c_obj.amount or 0.0) * c_inst * c_cycles
+
+    # 2. إحصائيات الأقساط (موحدة مع سطح المكتب)
+    acc_filter = [db_mod.Subscriber.status == "accepted"]
+    if season_id:
+        acc_filter.append(db_mod.Subscriber.season_id == season_id)
     if cat_filter:
-        q_pay_base = q_pay_base.filter(db_mod.Subscriber.category == cat_filter)
+        acc_filter.append(db_mod.Subscriber.category == cat_filter)
 
-    total_expected = float(q_pay_base.scalar() or 0.0)
-    total_collected = float(q_pay_base.filter(db_mod.Payment.is_paid == True).scalar() or 0.0)
-    total_remaining = float(q_pay_base.filter(db_mod.Payment.is_paid == False).scalar() or 0.0)
+    stats_row = db.query(
+        func.coalesce(func.sum(db_mod.Payment.amount), 0.0).label("generated_expected"),
+        func.coalesce(func.sum(case((db_mod.Payment.due_date <= now_val, db_mod.Payment.amount), else_=0.0)), 0.0).label("due_so_far"),
+        func.coalesce(func.sum(case((db_mod.Payment.is_paid == True, db_mod.Payment.amount), else_=0.0)), 0.0).label("accepted_collected"),
+        func.coalesce(func.sum(case(((db_mod.Payment.is_paid == False) & (db_mod.Payment.due_date <= now_val), db_mod.Payment.amount), else_=0.0)), 0.0).label("arrears"),
+    ).join(db_mod.Subscriber, db_mod.Payment.subscriber_id == db_mod.Subscriber.id).filter(*acc_filter).first()
 
-    # 3. المصاريف التشغيلية للموسم النشط
+    # كل المبالغ المدفوعة فعلياً في الصندوق (تشمل مدفوعات المستبعدين)
+    paid_filter = [db_mod.Payment.is_paid == True]
+    if season_id:
+        paid_filter.append(db_mod.Subscriber.season_id == season_id)
+    if cat_filter:
+        paid_filter.append(db_mod.Subscriber.category == cat_filter)
+    total_collected = float(
+        db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+        .join(db_mod.Subscriber, db_mod.Payment.subscriber_id == db_mod.Subscriber.id)
+        .filter(*paid_filter).scalar() or 0.0
+    )
+
+    generated_expected = float(stats_row.generated_expected or 0.0) if stats_row else 0.0
+    due_so_far = float(stats_row.due_so_far or 0.0) if stats_row else 0.0
+    accepted_collected = float(stats_row.accepted_collected or 0.0) if stats_row else 0.0
+    total_arrears = float(stats_row.arrears or 0.0) if stats_row else 0.0
+    if season_target_capital <= 0:
+        season_target_capital = generated_expected
+    total_expected = season_target_capital
+    total_remaining = total_arrears
+    collection_pct = round(min(100.0, (accepted_collected / due_so_far * 100.0)), 1) if due_so_far > 0 else 0.0
+
+    # 3. المصاريف التشغيلية للموسم المختار (مع فلتر الفئة إن وجد)
     q_exp = db.query(db_mod.Expense)
     if season_id:
         q_exp = q_exp.filter(db_mod.Expense.season_id == season_id)
+    if cat_filter:
+        q_exp = q_exp.filter(db_mod.Expense.subscriber_category == cat_filter)
     expenses_rows = q_exp.order_by(db_mod.Expense.date.desc()).all()
     total_expenses = sum(float(e.amount or 0.0) for e in expenses_rows)
 
-    # 4. الفائزون والجوائز المصروفة في الموسم النشط
+    # 4. الفائزون والجوائز المصروفة في الموسم المختار
     q_win = db.query(db_mod.Winner)
     if season_id:
         q_win = q_win.filter(db_mod.Winner.season_id == season_id)
@@ -2888,14 +2945,19 @@ async def admin_capital_overview(
 
     winners_list = []
     total_payouts = 0.0
+    pending_payouts_amount = 0.0
     for w in winners_rows:
         sub = subs_by_num.get(w.subscriber_number)
         s_cat = sub.category if sub else "—"
         if cat_filter and s_cat != cat_filter:
             continue
-        p_amt = float(w.payout_amount or 0.0)
+        def_amt = _compute_default_winner_payout_web(w, cats_map.get(s_cat))
+        saved_amt = float(w.payout_amount or 0.0)
+        display_amt = saved_amt if w.is_received else def_amt
         if w.is_received:
-            total_payouts += p_amt
+            total_payouts += saved_amt
+        else:
+            pending_payouts_amount += def_amt
         winners_list.append({
             "id": w.id,
             "subscriber_number": w.subscriber_number or "-",
@@ -2903,7 +2965,7 @@ async def admin_capital_overview(
             "category": s_cat,
             "draw_type": w.draw_type or "سحب",
             "cycle_number": w.cycle_number,
-            "payout_amount": p_amt,
+            "payout_amount": display_amt,
             "is_received": bool(w.is_received),
             "draw_date": w.draw_date.strftime("%Y-%m-%d %H:%M") if w.draw_date else "-",
             "received_date": w.received_date.strftime("%Y-%m-%d %H:%M") if (w.is_received and w.received_date) else "-",
@@ -2912,33 +2974,49 @@ async def admin_capital_overview(
 
     net_cash = total_collected - total_payouts - total_expenses
 
-    # 5. ملخص الفئات
+    # 5. ملخص الفئات (موحد مع سطح المكتب)
+    q_cat_agg = db.query(
+        db_mod.Subscriber.category,
+        func.coalesce(func.sum(db_mod.Payment.amount), 0.0).label("generated_expected"),
+        func.coalesce(func.sum(case((db_mod.Payment.due_date <= now_val, db_mod.Payment.amount), else_=0.0)), 0.0).label("due_so_far"),
+        func.coalesce(func.sum(case((db_mod.Payment.is_paid == True, db_mod.Payment.amount), else_=0.0)), 0.0).label("accepted_collected"),
+        func.coalesce(func.sum(case(((db_mod.Payment.is_paid == False) & (db_mod.Payment.due_date <= now_val), db_mod.Payment.amount), else_=0.0)), 0.0).label("arrears"),
+    ).outerjoin(
+        db_mod.Payment, db_mod.Subscriber.id == db_mod.Payment.subscriber_id
+    ).filter(db_mod.Subscriber.status == "accepted")
+    if season_id:
+        q_cat_agg = q_cat_agg.filter(db_mod.Subscriber.season_id == season_id)
+    if cat_filter:
+        q_cat_agg = q_cat_agg.filter(db_mod.Subscriber.category == cat_filter)
+    cat_agg_map = {r[0]: r for r in q_cat_agg.group_by(db_mod.Subscriber.category).all()}
+
+    q_cat_paid_all = db.query(
+        db_mod.Subscriber.category,
+        func.coalesce(func.sum(db_mod.Payment.amount), 0.0)
+    ).join(
+        db_mod.Payment, db_mod.Subscriber.id == db_mod.Payment.subscriber_id
+    ).filter(db_mod.Payment.is_paid == True)
+    if season_id:
+        q_cat_paid_all = q_cat_paid_all.filter(db_mod.Subscriber.season_id == season_id)
+    cat_paid_all_map = {r[0]: float(r[1] or 0.0) for r in q_cat_paid_all.group_by(db_mod.Subscriber.category).all()}
+
     categories_summary = []
     for c in filtered_cats:
-        q_sc = db.query(db_mod.Subscriber.id).filter(db_mod.Subscriber.category == c.name)
-        if season_id:
-            q_sc = q_sc.filter(db_mod.Subscriber.season_id == season_id)
-        s_ids = [r[0] for r in q_sc.all()]
-        c_paid = 0.0
-        c_rem = 0.0
-        if s_ids:
-            c_paid = float(
-                db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
-                .filter(db_mod.Payment.subscriber_id.in_(s_ids), db_mod.Payment.is_paid == True).scalar() or 0.0
-            )
-            c_rem = float(
-                db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
-                .filter(db_mod.Payment.subscriber_id.in_(s_ids), db_mod.Payment.is_paid == False).scalar() or 0.0
-            )
-        c_tot = c_paid + c_rem
-        rate = round((c_paid / c_tot) * 100.0, 1) if c_tot > 0 else 0.0
+        sub_count = int(sub_counts_by_cat.get(c.name, 0))
+        agg = cat_agg_map.get(c.name)
+        c_due = float(agg.due_so_far or 0.0) if agg else 0.0
+        c_acc_paid = float(agg.accepted_collected or 0.0) if agg else 0.0
+        c_paid = float(cat_paid_all_map.get(c.name, c_acc_paid))
+        c_arrears = float(agg.arrears or 0.0) if agg else 0.0
+        rate = round(min(100.0, (c_acc_paid / c_due) * 100.0), 1) if c_due > 0 else 0.0
         categories_summary.append({
             "name": c.name,
             "amount": float(c.amount or 0.0),
             "prize_amount": float(c.prize_amount or 0.0),
-            "sub_count": len(s_ids),
+            "sub_count": sub_count,
+            "due_so_far": c_due,
             "collected": c_paid,
-            "remaining": c_rem,
+            "remaining": c_arrears,
             "rate": rate,
         })
 
@@ -2948,6 +3026,7 @@ async def admin_capital_overview(
             "title": e.title or "-",
             "amount": float(e.amount or 0.0),
             "category": e.category or "أخرى",
+            "subscriber_category": e.subscriber_category or "عامة",
             "date": e.date.strftime("%Y-%m-%d %H:%M") if e.date else "-",
             "note": e.note or "",
         }
@@ -2960,11 +3039,14 @@ async def admin_capital_overview(
         "categories": [c.name for c in all_cats],
         "stats": {
             "total_expected": total_expected,
+            "due_so_far": due_so_far,
             "total_collected": total_collected,
             "total_payouts": total_payouts,
+            "pending_payouts_amount": pending_payouts_amount,
             "total_expenses": total_expenses,
             "net_cash": net_cash,
             "total_remaining": total_remaining,
+            "collection_pct": collection_pct,
         },
         "categories_summary": categories_summary,
         "expenses": expenses_list,
@@ -2974,7 +3056,7 @@ async def admin_capital_overview(
 
 @app.post("/api/admin/capital/expenses")
 async def admin_add_capital_expense(request: Request, db: Session = Depends(get_db)):
-    """إضافة مصروف تشغيلي جديد للموسم النشط (للمدير فقط)."""
+    """إضافة مصروف تشغيلي جديد للموسم المختار (للمدير فقط)."""
     if not _is_manager(request, db):
         return JSONResponse(status_code=403, content={"error": "صلاحية غير كافية - متاح للمدير فقط"})
     try:
@@ -2984,6 +3066,7 @@ async def admin_add_capital_expense(request: Request, db: Session = Depends(get_
 
     title = (data.get("title") or "").strip()
     category = (data.get("category") or "أخرى").strip()
+    sub_category = (data.get("subscriber_category") or "").strip() or None
     note = (data.get("note") or "").strip()
     try:
         amount = float(data.get("amount") or 0)
@@ -2998,6 +3081,7 @@ async def admin_add_capital_expense(request: Request, db: Session = Depends(get_
         title=title,
         amount=amount,
         category=category,
+        subscriber_category=sub_category,
         note=note or None,
         date=datetime.datetime.now(),
         season_id=curr_s.id if curr_s else None,
