@@ -193,18 +193,309 @@ def get_draw_stats(
 
     return DrawStatsSummaryOut(categories=results)
 
+def _dedupe_web_cycle_payments(payments_list):
+    """إزالة تكرار رقم القسط داخل نفس الدورة مع تفضيل المسدد (مطابق لسطح المكتب)."""
+    if not payments_list:
+        return []
+    by_inst = {}
+    fallback_idx = 10000
+    for p in payments_list:
+        inst_num = p[2]
+        if inst_num is None or inst_num <= 0:
+            fallback_idx += 1
+            key = fallback_idx
+        else:
+            key = int(inst_num)
+        existing = by_inst.get(key)
+        if existing is None:
+            by_inst[key] = p
+        else:
+            if bool(p[6]) and not bool(existing[6]):
+                by_inst[key] = p
+            elif bool(p[6]) == bool(existing[6]):
+                if p[5] and (not existing[5] or p[5] < existing[5]):
+                    by_inst[key] = p
+    return [by_inst[k] for k in sorted(by_inst.keys())]
+
+
+def _evaluate_grand_prize_per_category(
+    db: Session,
+    season_id: Optional[int],
+    category: Optional[str] = None,
+    selected_period: int = 1
+):
+    """
+    تقييم أهلية الجائزة الكبرى لكل فئة/مجموعة على حدة (مطابق تماماً لسطح المكتب):
+    يدخل السحب فقط من تأهل للجائزة التحفيزية في جميع أسابيع/دورات الفترة المختارة دون انقطاع.
+    """
+    today_date = datetime.datetime.now().date()
+
+    s_keys = [
+        "grand_prize_periods_count",
+        "grand_prize_weeks_per_period",
+        "grand_prize_start_date",
+        "grand_prize_end_date",
+        "grand_prize_winners_count",
+    ]
+    s_rows = db.query(db_mod.Setting).filter(db_mod.Setting.key.in_(s_keys)).all()
+    s_map = {r.key: str(r.value or "").strip() for r in s_rows}
+
+    periods_count = int(s_map["grand_prize_periods_count"]) if s_map.get("grand_prize_periods_count", "").isdigit() else 1
+    weeks_per_p = int(s_map["grand_prize_weeks_per_period"]) if s_map.get("grand_prize_weeks_per_period", "").isdigit() else 12
+    weeks_per_p = max(1, weeks_per_p)
+    sel_period = max(1, int(selected_period or 1))
+    grand_winners_count = int(s_map["grand_prize_winners_count"]) if s_map.get("grand_prize_winners_count", "").isdigit() else 1
+    grand_winners_count = max(1, grand_winners_count)
+
+    cfg_start_date = None
+    cfg_end_date = None
+    if s_map.get("grand_prize_start_date"):
+        try:
+            cfg_start_date = datetime.date.fromisoformat(s_map["grand_prize_start_date"])
+        except Exception:
+            cfg_start_date = None
+    if s_map.get("grand_prize_end_date"):
+        try:
+            cfg_end_date = datetime.date.fromisoformat(s_map["grand_prize_end_date"])
+        except Exception:
+            cfg_end_date = None
+
+    max_late_inc = _get_incentive_max_late(db)
+
+    q_cats = db.query(db_mod.Category)
+    q_subs = db.query(db_mod.Subscriber)
+    q_win = db.query(
+        db_mod.Winner.subscriber_number,
+        db_mod.Winner.draw_type,
+        db_mod.Winner.cycle_number,
+    ).filter(db_mod.Winner.draw_type.contains("الجائزة الكبرى"))
+
+    if season_id:
+        q_cats = q_cats.filter(db_mod.Category.season_id == season_id)
+        q_subs = q_subs.filter(db_mod.Subscriber.season_id == season_id)
+        q_win = q_win.filter(db_mod.Winner.season_id == season_id)
+    if category and category != "الكل":
+        q_cats = q_cats.filter(db_mod.Category.name == category)
+        q_subs = q_subs.filter(db_mod.Subscriber.category == category)
+
+    categories = q_cats.order_by(db_mod.Category.id.asc()).all()
+    all_subs = q_subs.all()
+
+    grand_won_map = {}
+    for w_num, w_type, w_cycle in q_win.all():
+        if not w_num:
+            continue
+        lbl = f"{w_type} (د{w_cycle})" if w_cycle else str(w_type or "الجائزة الكبرى")
+        grand_won_map.setdefault(w_num, []).append(lbl)
+
+    all_sub_ids = [s.id for s in all_subs]
+    raw_p = (
+        db.query(
+            db_mod.Payment.subscriber_id,
+            db_mod.Payment.cycle_number,
+            db_mod.Payment.installment_number,
+            db_mod.Payment.amount,
+            db_mod.Payment.due_date,
+            db_mod.Payment.paid_date,
+            db_mod.Payment.is_paid,
+        )
+        .filter(db_mod.Payment.subscriber_id.in_(all_sub_ids))
+        .all()
+        if all_sub_ids
+        else []
+    )
+
+    sub_cycles = {}
+    for row_p in raw_p:
+        sid_p = row_p[0]
+        c_num_p = int(row_p[1] or 1)
+        sub_cycles.setdefault(sid_p, {}).setdefault(c_num_p, []).append(row_p)
+    for sid_p, c_map in sub_cycles.items():
+        for c_num_p in list(c_map.keys()):
+            c_map[c_num_p] = _dedupe_web_cycle_payments(c_map[c_num_p])
+
+    subs_by_cat = {}
+    for s in all_subs:
+        subs_by_cat.setdefault(s.category or "", []).append(s)
+
+    c_start = (sel_period - 1) * weeks_per_p + 1
+    c_end = sel_period * weeks_per_p
+
+    cat_reports = []
+    flat_candidates = []
+
+    for cat in categories:
+        c_subs = subs_by_cat.get(cat.name, [])
+        max_inst = max(1, int(cat.max_installments or 1))
+        expected_amount = float(cat.amount or 0.0) * max_inst
+
+        if periods_count > 1:
+            period_label = f"الفترة {sel_period}: من الأسبوع/الدورة {c_start} إلى {c_end}"
+            p_start = None
+            eval_end = today_date
+        else:
+            p_start = cfg_start_date
+            if p_start is None and cat.start_date:
+                p_start = cat.start_date.date() if isinstance(cat.start_date, datetime.datetime) else cat.start_date
+            p_end = cfg_end_date if (cfg_end_date and (p_start is None or cfg_end_date >= p_start)) else today_date
+            eval_end = min(p_end, today_date)
+            period_label = f"من {p_start or '-'} إلى {eval_end}"
+
+        completed_cycles = set()
+        any_due_cycles = set()
+        for s in c_subs:
+            if s.status != "accepted":
+                continue
+            for c_num, plist in sub_cycles.get(s.id, {}).items():
+                if not plist:
+                    continue
+                due_dates = [p[4].date() for p in plist if p[4] is not None]
+                if not due_dates:
+                    continue
+                if periods_count > 1:
+                    if not (c_start <= c_num <= c_end):
+                        continue
+                    if any(d <= today_date for d in due_dates):
+                        any_due_cycles.add(c_num)
+                    if len(plist) >= max_inst and max(due_dates) <= today_date:
+                        completed_cycles.add(c_num)
+                else:
+                    in_range = [d for d in due_dates if (p_start is None or d >= p_start) and d <= eval_end]
+                    if in_range:
+                        any_due_cycles.add(c_num)
+                    if len(plist) >= max_inst and max(due_dates) <= eval_end and (p_start is None or min(due_dates) >= p_start):
+                        completed_cycles.add(c_num)
+
+        required_cycles = sorted(completed_cycles) if completed_cycles else sorted(any_due_cycles)
+
+        qualified, prev_winners, excluded = [], [], []
+        for s in c_subs:
+            s_num = s.subscriber_number or f"#{s.id}"
+            s_name = s.name or "-"
+
+            if s.subscriber_number and s.subscriber_number in grand_won_map:
+                prev_winners.append({
+                    "sub_id": s.id,
+                    "number": s_num,
+                    "name": s_name,
+                    "won_info": "، ".join(grand_won_map[s.subscriber_number])
+                })
+                continue
+
+            if s.status != "accepted":
+                excluded.append({
+                    "sub_id": s.id,
+                    "number": s_num,
+                    "name": s_name,
+                    "reason": "مستبعد إدارياً" if s.status == "excluded" else "طلب اشتراك معلق"
+                })
+                continue
+
+            if not required_cycles:
+                excluded.append({
+                    "sub_id": s.id,
+                    "number": s_num,
+                    "name": s_name,
+                    "reason": f"لا توجد أسابيع/دورات مكتملة في ({period_label})"
+                })
+                continue
+
+            s_c_map = sub_cycles.get(s.id, {})
+            failed_cycles = []
+            total_paid_all = 0.0
+            for req_c in required_cycles:
+                c_rows = s_c_map.get(req_c, [])
+                if not c_rows:
+                    failed_cycles.append(str(req_c))
+                    continue
+                paid_cnt = sum(1 for p in c_rows if p[6])
+                total_paid_c = sum(float(p[3] or 0.0) for p in c_rows if p[6])
+                total_paid_all += total_paid_c
+                unpaid_c = sum(1 for p in c_rows if not p[6])
+                late_paid_c = 0
+                for p in c_rows:
+                    if p[6] and p[4] is not None and p[5] is not None:
+                        if p[5].date() > p[4].date():
+                            late_paid_c += 1
+                is_fin_c = (total_paid_c >= expected_amount - 0.01) and (paid_cnt >= max_inst)
+                is_inc_ok = is_fin_c and (unpaid_c == 0) and (late_paid_c <= max_late_inc)
+                if not is_inc_ok:
+                    failed_cycles.append(str(req_c))
+
+            if not failed_cycles:
+                qualified.append({
+                    "sub_id": s.id,
+                    "number": s_num,
+                    "name": s_name,
+                    "phone": s.phone or "-",
+                    "category": cat.name,
+                    "paid_amount": float(total_paid_all)
+                })
+                flat_candidates.append(
+                    QualifiedDrawSubscriber(
+                        sub_id=s.id,
+                        name=s_name,
+                        phone=s.phone or "-",
+                        category=cat.name,
+                        number=s.subscriber_number or "",
+                        draw_type="الجائزة الكبرى",
+                        cycle=sel_period,
+                        pay_ratio=100.0,
+                        total_paid=float(total_paid_all),
+                        total_expected=float(expected_amount * len(required_cycles)),
+                        fin_status="active",
+                        is_qualified=True
+                    )
+                )
+            else:
+                cycles_str = "، ".join(failed_cycles[:6]) + ("..." if len(failed_cycles) > 6 else "")
+                excluded.append({
+                    "sub_id": s.id,
+                    "number": s_num,
+                    "name": s_name,
+                    "reason": f"سقط من الجائزة التحفيزية في الأسبوع/الدورة ({cycles_str})"
+                })
+
+        cat_reports.append({
+            "category_name": cat.name,
+            "winners_per_category": grand_winners_count,
+            "total_subscribers": len(c_subs),
+            "period_label": f"{period_label} (فحص {len(required_cycles)} أسبوع/دورة)",
+            "qualified": qualified,
+            "previous_winners": prev_winners,
+            "excluded": excluded
+        })
+
+    return {
+        "winners_per_category": grand_winners_count,
+        "categories": cat_reports,
+        "candidates": flat_candidates
+    }
+
+
 @router.get("/candidates", response_model=List[QualifiedDrawSubscriber])
 def get_draw_candidates(
     request: Request,
     draw_type: str = Query("القرعة الاسبوعية"),
     category: Optional[str] = None,
     cycle: Optional[str] = "auto",
+    period: int = Query(1),
     season_id: Optional[int] = Query(None),
     db: Session = Depends(get_db)
 ):
     """جلب قائمة المشتركين المؤهلين للقرعة المحددة ضمن الموسم المختار فقط"""
     today = datetime.datetime.now()
     season_id = _resolve_draw_season_id(request, db, season_id)
+
+    # --- الجائزة الكبرى: من تأهل للجائزة التحفيزية في جميع أسابيع الفترة دون انقطاع ---
+    if draw_type == "الجائزة الكبرى":
+        gp = _evaluate_grand_prize_per_category(
+            db=db,
+            season_id=season_id,
+            category=category,
+            selected_period=period,
+        )
+        return gp["candidates"]
 
     # --- قرعة المستبعدين: فصل تام عن القرعات الثلاث ---
     # يدخلها فقط المستبعدون (status == 'excluded') الذين لم يفوزوا مسبقاً في أي سحب
@@ -454,6 +745,21 @@ def get_draw_pre_report(
 
     cat_reports = []
 
+    if draw_type == "الجائزة الكبرى":
+        gp = _evaluate_grand_prize_per_category(
+            db=db,
+            season_id=season_id,
+            category=category,
+            selected_period=period,
+        )
+        return {
+            "draw_type": draw_type,
+            "period": period,
+            "season_id": season_id,
+            "winners_per_category": gp["winners_per_category"],
+            "categories": gp["categories"]
+        }
+
     if draw_type == "قرعة المستبعدين":
         q_ex = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.status == "excluded")
         if season_id:
@@ -695,6 +1001,7 @@ def perform_draw_api(
         draw_type=draw_type,
         category=category,
         cycle=req.cycle or "auto",
+        period=req.period or 1,
         season_id=season_id,
         db=db,
     )

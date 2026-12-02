@@ -757,6 +757,7 @@ class DrawQualificationWorker(QThread):
                     db_mod.Payment.subscriber_id,
                     db_mod.Payment.cycle_number,
                     db_mod.Payment.installment_number,
+                    db_mod.Payment.amount,
                     db_mod.Payment.due_date,
                     db_mod.Payment.paid_date,
                     db_mod.Payment.is_paid,
@@ -766,9 +767,17 @@ class DrawQualificationWorker(QThread):
                 if all_sub_ids_g
                 else []
             )
-            payments_by_sub_g = {}
+            # تجميع الأقساط حسب (المشترك -> الدورة/الأسبوع -> قائمة الأقساط المنظفة من التكرار)
+            sub_cycles_g = {}
             for row_p in raw_p_g:
-                payments_by_sub_g.setdefault(row_p[0], []).append(row_p)
+                sid_p = row_p[0]
+                c_num_p = int(row_p[1] or 1)
+                sub_cycles_g.setdefault(sid_p, {}).setdefault(c_num_p, []).append(row_p)
+            for sid_p, c_map in sub_cycles_g.items():
+                for c_num_p in list(c_map.keys()):
+                    c_map[c_num_p] = _dedupe_cycle_payments(c_map[c_num_p])
+
+            max_late_inc = _read_incentive_max_late(bg_db)
 
             subs_by_cat_g = {}
             for s in all_subs_g:
@@ -784,15 +793,53 @@ class DrawQualificationWorker(QThread):
 
             for cat in categories_g:
                 cat_subs = subs_by_cat_g.get(cat.name, [])
+                max_inst = max(1, int(cat.max_installments or 1))
+                expected_amount = float(cat.amount or 0.0) * max_inst
 
                 if self.periods_count > 1:
-                    period_label = f"الفترة {sel_period}: من الدورة/الأسبوع {c_start} إلى {c_end}"
+                    period_label = f"الفترة {sel_period}: من الأسبوع/الدورة {c_start} إلى {c_end}"
+                    p_start = None
+                    eval_end = today_date
                 else:
                     p_start = cfg_start_date
                     if p_start is None and cat.start_date:
                         p_start = cat.start_date.date() if isinstance(cat.start_date, datetime.datetime) else cat.start_date
                     p_end = cfg_end_date if (cfg_end_date and (p_start is None or cfg_end_date >= p_start)) else today_date
-                    period_label = f"من {p_start or '-'} إلى {p_end}"
+                    eval_end = min(p_end, today_date)
+                    period_label = f"من {p_start or '-'} إلى {eval_end}"
+
+                # تحديد الدورات/الأسابيع المطلوب اجتياز الجائزة التحفيزية فيها ضمن الفترة لهذه الفئة
+                # (نعتمد الدورات المكتمل موعد استحقاقها بالكامل داخل الفترة حتى لا يُظلم أحد في أسبوع لم يكتمل بعد)
+                completed_cycles_in_period = set()
+                any_due_cycles_in_period = set()
+                for s in cat_subs:
+                    if s.status != "accepted":
+                        continue
+                    c_map = sub_cycles_g.get(s.id, {})
+                    for c_num, plist in c_map.items():
+                        if not plist:
+                            continue
+                        if self.periods_count > 1:
+                            if not (c_start <= c_num <= c_end):
+                                continue
+                            due_dates = [p[4].date() for p in plist if p[4] is not None]
+                            if not due_dates:
+                                continue
+                            if any(d <= today_date for d in due_dates):
+                                any_due_cycles_in_period.add(c_num)
+                            if len(plist) >= max_inst and max(due_dates) <= today_date:
+                                completed_cycles_in_period.add(c_num)
+                        else:
+                            due_dates = [p[4].date() for p in plist if p[4] is not None]
+                            if not due_dates:
+                                continue
+                            in_range = [d for d in due_dates if (p_start is None or d >= p_start) and d <= eval_end]
+                            if in_range:
+                                any_due_cycles_in_period.add(c_num)
+                            if len(plist) >= max_inst and max(due_dates) <= eval_end and (p_start is None or min(due_dates) >= p_start):
+                                completed_cycles_in_period.add(c_num)
+
+                required_cycles = sorted(completed_cycles_in_period) if completed_cycles_in_period else sorted(any_due_cycles_in_period)
 
                 g_qual_ids = []
                 g_qual_entries = []
@@ -825,50 +872,38 @@ class DrawQualificationWorker(QThread):
                         grand_disqualified_total += 1
                         continue
 
-                    # 3. جلب أقساط المشترك المستحقة داخل الفترة المحددة
-                    s_plist = payments_by_sub_g.get(s.id, [])
-                    if self.periods_count > 1:
-                        # الفترة k تغطي الدورات/الأسابيع من c_start إلى c_end (حتى تاريخ اليوم)
-                        period_rows = [
-                            p for p in s_plist
-                            if p[1] is not None
-                            and c_start <= int(p[1]) <= c_end
-                            and (p[3] is None or p[3].date() <= today_date)
-                        ]
-                    else:
-                        eval_end = min(p_end, today_date)
-                        period_rows = [
-                            p for p in s_plist
-                            if p[3] is not None
-                            and (p_start is None or p[3].date() >= p_start)
-                            and p[3].date() <= eval_end
-                        ]
-
-                    if not period_rows:
+                    if not required_cycles:
                         g_excl_entries.append({
                             "id": s.id,
                             "number": s_num,
                             "name": s_name,
-                            "reason": f"لا توجد أقساط مستحقة في ({period_label})",
+                            "reason": f"لا توجد أسابيع/دورات مكتملة في ({period_label})",
                         })
                         grand_disqualified_total += 1
                         continue
 
-                    unpaid_count = 0
-                    late_paid_count = 0
-                    for p in period_rows:
-                        p_due = p[3].date() if p[3] else None
-                        p_paid = p[4].date() if p[4] else None
-                        is_p = bool(p[5])
-                        if not is_p:
-                            unpaid_count += 1
-                        elif p_due and p_paid and p_paid > p_due:
-                            late_paid_count += 1
+                    # 3. فحص التأهل للجائزة التحفيزية في جميع أسابيع/دورات الفترة دون استثناء
+                    s_c_map = sub_cycles_g.get(s.id, {})
+                    failed_cycles = []
+                    for req_c in required_cycles:
+                        c_rows = s_c_map.get(req_c, [])
+                        if not c_rows:
+                            failed_cycles.append(str(req_c))
+                            continue
+                        paid_cnt = sum(1 for p in c_rows if p[6])
+                        total_paid_c = sum(float(p[3] or 0.0) for p in c_rows if p[6])
+                        unpaid_c = sum(1 for p in c_rows if not p[6])
+                        late_paid_c = 0
+                        for p in c_rows:
+                            if p[6] and p[4] is not None and p[5] is not None:
+                                if p[5].date() > p[4].date():
+                                    late_paid_c += 1
+                        is_fin_c = (total_paid_c >= expected_amount - 0.01) and (paid_cnt >= max_inst)
+                        is_inc_ok = is_fin_c and (unpaid_c == 0) and (late_paid_c <= max_late_inc)
+                        if not is_inc_ok:
+                            failed_cycles.append(str(req_c))
 
-                    # شروط التأهل للجائزة الكبرى:
-                    # 1) سداد جميع أقساط الفترة (لو بقي قسط واحد غير مسدد لا يدخل السحب)
-                    # 2) عدد الأقساط التي سددها متأخراً عن موعدها لا يتجاوز 3 أقساط كحد أقصى
-                    if unpaid_count == 0 and late_paid_count <= 3:
+                    if not failed_cycles:
                         g_qual_ids.append(s.id)
                         g_qual_entries.append({
                             "id": s.id,
@@ -876,10 +911,8 @@ class DrawQualificationWorker(QThread):
                             "name": s_name,
                         })
                     else:
-                        if unpaid_count > 0:
-                            r_txt = f"عليه ({unpaid_count}) قسط غير مسدد في الفترة {sel_period}"
-                        else:
-                            r_txt = f"سدد ({late_paid_count}) أقساط متأخراً عن موعدها (الحد الأقصى 3 أقساط) في الفترة {sel_period}"
+                        cycles_str = "، ".join(failed_cycles[:6]) + ("..." if len(failed_cycles) > 6 else "")
+                        r_txt = f"سقط من الجائزة التحفيزية في الأسبوع/الدورة ({cycles_str})"
                         g_excl_entries.append({
                             "id": s.id,
                             "number": s_num,
@@ -896,7 +929,7 @@ class DrawQualificationWorker(QThread):
                 cat_analytics["grand_qualified_entries"] = g_qual_entries
                 cat_analytics["grand_previous_winners_entries"] = g_prev_entries
                 cat_analytics["grand_excluded_entries"] = g_excl_entries
-                cat_analytics["grand_period_range"] = period_label
+                cat_analytics["grand_period_range"] = f"{period_label} (فحص {len(required_cycles)} أسبوع/دورة)"
 
             self.finished.emit(qualified_by_category, qualified_ids, grand_disqualified_total)
         except Exception as e:
@@ -984,7 +1017,7 @@ class DrawMixin:
         draws = [
             ("القرعة الاسبوعية", "سحب عشوائي من المشتركين الذين أتموا سداد جميع أقساط الدورة الحالية.", "#2e7d32"),
             ("الجائزة التحفيزية", "سحب لتشجيع المشتركين الملتزمين بالسداد.", "#3b82f6"),
-            ("الجائزة الكبرى", "سحب الملتزمين بسداد كامل أقساط الفترة (سماح حتى 3 أقساط مسددة متأخراً فقط، ولا يتكرر الفوز).", "#ef4444"),
+            ("الجائزة الكبرى", "يدخلها فقط من تأهل للجائزة التحفيزية في جميع أسابيع الفترة دون انقطاع (لو سقط في أسبوع واحد لا يدخل، ولا يتكرر الفوز).", "#ef4444"),
             ("قرعة المستبعدين", "سحب خاص ومنفصل للمشتركين المستبعدين الذين لم يفوزوا مسبقاً فقط (لتغطية العجز وتسوية حساب الفائز).", "#d97706"),
         ]
         
