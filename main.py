@@ -721,49 +721,50 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
         if (sub.status or "pending") == "pending":
             return RedirectResponse(url="/pending")
 
-        # ─── توليد الأقساط اليومية المفقودة حتى اليوم ───
+        # ─── توليد الأقساط اليومية المفقودة حتى اليوم (للمقبولين فقط، وليس للمستبعدين) ───
         # يضمن هذا أن رقم الدورة الظاهر للمشترك يتزامن مع التاريخ الفعلي
-        try:
-            _ensure_daily_payments(db, sub)
-        except Exception as _epay_err:
-            print(f"[Dashboard] تحذير: فشل توليد الأقساط التلقائية: {_epay_err}", flush=True)
+        if (sub.status or "") == "accepted":
+            try:
+                _ensure_daily_payments(db, sub)
+            except Exception as _epay_err:
+                print(f"[Dashboard] تحذير: فشل توليد الأقساط التلقائية: {_epay_err}", flush=True)
 
         # Load payments for the subscriber
         payments = db.query(db_mod.Payment).filter(db_mod.Payment.subscriber_id == sub_id)\
                      .order_by(db_mod.Payment.cycle_number, db_mod.Payment.installment_number).all()
 
-        # جلب الفائزين في نفس فئة المشترك فقط وتوزيعهم على أعمدة الجدول
+        sub_season_id = getattr(sub, "season_id", None)
+
+        # جلب الفائزين في نفس فئة المشترك ونفس موسمه فقط (بدون استعلامات N+1 وبدون خلط قرعة المستبعدين بالأسبوعية)
         category_winners = []
         if sub.category:
-            cat_subscriber_numbers = [
-                s[0] for s in db.query(db_mod.Subscriber.subscriber_number)
-                .filter(db_mod.Subscriber.category == sub.category)
-                .all() if s[0]
-            ]
-            category_winners = db.query(db_mod.Winner).filter(
+            q_cat_subs = db.query(db_mod.Subscriber.subscriber_number).filter(
+                db_mod.Subscriber.category == sub.category
+            )
+            if sub_season_id:
+                q_cat_subs = q_cat_subs.filter(db_mod.Subscriber.season_id == sub_season_id)
+            cat_subscriber_numbers = [s[0] for s in q_cat_subs.all() if s[0]]
+
+            q_cw = db.query(db_mod.Winner).filter(
                 or_(
                     db_mod.Winner.subscriber_number.in_(cat_subscriber_numbers),
                     db_mod.Winner.draw_type.contains(sub.category)
                 )
-            ).order_by(db_mod.Winner.draw_date.desc(), db_mod.Winner.id.desc()).all()
+            )
+            if sub_season_id:
+                q_cw = q_cw.filter(db_mod.Winner.season_id == sub_season_id)
+            category_winners = q_cw.order_by(db_mod.Winner.draw_date.desc(), db_mod.Winner.id.desc()).all()
 
         weekly_winners = []
         incentive_winners = []
         grand_winners = []
 
         for w in category_winners:
-            # التحقق من رقم الدورة ووضع قيمة افتراضية إن لم تكن محددة
-            if not w.cycle_number:
-                sub_rec = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.subscriber_number == w.subscriber_number).first()
-                if sub_rec:
-                    lp = db.query(db_mod.Payment).filter(db_mod.Payment.subscriber_id == sub_rec.id).order_by(db_mod.Payment.cycle_number.desc()).first()
-                    w.cycle_display = lp.cycle_number if (lp and lp.cycle_number) else 1
-                else:
-                    w.cycle_display = 1
-            else:
-                w.cycle_display = w.cycle_number
-
             d_type = (w.draw_type or "").strip()
+            # استبعاد فائزي قرعة المستبعدين من جدول القرعات الثلاث حتى لا يظهروا في عمود الأسبوعية
+            if "المستبعدين" in d_type or "مستبعدين" in d_type:
+                continue
+            w.cycle_display = w.cycle_number if w.cycle_number else 1
             if "تحفيز" in d_type:
                 incentive_winners.append(w)
             elif "كبرى" in d_type or "الكبرى" in d_type:
@@ -798,11 +799,20 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
         # الإشعارات غير المشاهدة فقط لجرس التنبيهات والنافذة المنبثقة (تختفي بمجرد فتحها ورؤيتها)
         sub_winnings = [w for w in all_sub_winnings if not getattr(w, 'is_notif_seen', False)]
         has_won_weekly = any("اسبوعية" in (w.draw_type or "") or "أسبوعية" in (w.draw_type or "") for w in all_sub_winnings)
+        has_won_grand = any("كبرى" in (w.draw_type or "") or "الكبرى" in (w.draw_type or "") for w in all_sub_winnings)
+        excluded_win_record = next(
+            (w for w in all_sub_winnings if "المستبعدين" in (w.draw_type or "") or "مستبعدين" in (w.draw_type or "")),
+            None
+        )
         
-        # Fetch category info
+        # Fetch category info (مفلترة بموسم المشترك لمنع تداخل الفئات المتشابهة بين المواسم)
         category_info = None
         if sub.category:
-            category_info = db.query(db_mod.Category).filter(db_mod.Category.name == sub.category).first()
+            q_cinfo = db.query(db_mod.Category).filter(db_mod.Category.name == sub.category)
+            if sub_season_id:
+                category_info = q_cinfo.filter(db_mod.Category.season_id == sub_season_id).first()
+            if not category_info:
+                category_info = q_cinfo.first()
         else:
             print(f"[Dashboard] تنبيه: المشترك {sub.id} ليس لديه فئة محددة.", flush=True)
 
@@ -927,7 +937,8 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
             p_due = p.due_date.date() if isinstance(p.due_date, datetime.datetime) else (p.due_date if isinstance(p.due_date, datetime.date) else None)
             if p.is_paid:
                 p_paid = p.paid_date.date() if isinstance(p.paid_date, datetime.datetime) else (p.paid_date if isinstance(p.paid_date, datetime.date) else None)
-                if p_paid and p_due and p_paid <= p_due:
+                # القسط المسدد بدون تاريخ سداد مسجل يُعامل كمسدد في موعده حتى لا يُظلم المشترك
+                if (not p_paid) or (not p_due) or (p_paid <= p_due):
                     on_time_count += 1
                     setattr(p, 'punctuality_status', 'on_time')
                 else:
@@ -939,6 +950,59 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
                     setattr(p, 'punctuality_status', 'unpaid_overdue')
                 else:
                     setattr(p, 'punctuality_status', 'upcoming')
+
+        # ─── حساب الأهلية الفعلية للتحفيزية والجائزة الكبرى (مطابقة لقواعد السحب الحقيقية) ───
+        inc_keys = ["incentive_allow_late_3", "incentive_allow_late_2", "incentive_allow_late_1"]
+        inc_set_map = {
+            r.key: str(r.value or "").strip()
+            for r in db.query(db_mod.Setting).filter(db_mod.Setting.key.in_(inc_keys)).all()
+        }
+        if inc_set_map.get("incentive_allow_late_3") == "1":
+            max_late_inc = 3
+        elif inc_set_map.get("incentive_allow_late_2") == "1":
+            max_late_inc = 2
+        elif inc_set_map.get("incentive_allow_late_1") == "1":
+            max_late_inc = 1
+        else:
+            max_late_inc = 0
+
+        is_sub_excluded = ((sub.status or "").strip().lower() == "excluded")
+        is_incentive_elig_real = (
+            (not is_sub_excluded)
+            and (fin_status == "committed")
+            and ((on_time_count + late_count) > 0)
+            and (late_count <= max_late_inc)
+            and (unpaid_overdue == 0)
+        )
+
+        # حساب أهلية الجائزة الكبرى الفعلية عبر نفس دالة التقييم الموحدة (تأهل في جميع أسابيع الفترة)
+        is_grand_elig_real = False
+        grand_status_note = "يُشترط التأهل للتحفيزية في جميع أسابيع الفترة"
+        if is_sub_excluded:
+            grand_status_note = "الحساب مستبعد إدارياً"
+        elif has_won_grand:
+            grand_status_note = "🏆 فزت بالجائزة الكبرى سابقاً في هذا الموسم"
+        elif sub.category:
+            try:
+                from api.v1.draw import _evaluate_grand_prize_per_category
+                gp_eval = _evaluate_grand_prize_per_category(
+                    db=db,
+                    season_id=sub_season_id,
+                    category=sub.category,
+                    selected_period=1,
+                )
+                gp_cats = gp_eval.get("categories") or []
+                if gp_cats:
+                    gp_cat = gp_cats[0]
+                    if any(x.get("sub_id") == sub.id for x in gp_cat.get("qualified", [])):
+                        is_grand_elig_real = True
+                        grand_status_note = "✅ مؤهل في جميع أسابيع الفترة حتى الآن"
+                    else:
+                        excl_rec = next((x for x in gp_cat.get("excluded", []) if x.get("sub_id") == sub.id), None)
+                        if excl_rec and excl_rec.get("reason"):
+                            grand_status_note = excl_rec["reason"]
+            except Exception:
+                is_grand_elig_real = (not is_sub_excluded) and is_incentive_elig_real
 
         season_name = sub.season.name if (hasattr(sub, 'season') and sub.season) else (category_info.season.name if (category_info and hasattr(category_info, 'season') and category_info.season) else "الموسم الأول")
 
@@ -953,12 +1017,18 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
             curr_s_obj = db_mod.get_current_season(db)
             target_season_id = curr_s_obj.id if curr_s_obj else None
 
+        archived_s_ids = db_mod.get_archived_season_ids(db)
         cat_q = db.query(db_mod.Category).filter(db_mod.Category.is_active == True)
         if target_season_id:
             cat_q = cat_q.filter(db_mod.Category.season_id == target_season_id)
+        if archived_s_ids:
+            cat_q = cat_q.filter(~db_mod.Category.season_id.in_(archived_s_ids))
         all_season_categories = cat_q.order_by(db_mod.Category.id.asc()).all()
         if not all_season_categories:
-            all_season_categories = db.query(db_mod.Category).filter(db_mod.Category.is_active == True).order_by(db_mod.Category.id.asc()).all()
+            fallback_q = db.query(db_mod.Category).filter(db_mod.Category.is_active == True)
+            if archived_s_ids:
+                fallback_q = fallback_q.filter(~db_mod.Category.season_id.in_(archived_s_ids))
+            all_season_categories = fallback_q.order_by(db_mod.Category.id.asc()).all()
 
         subscribed_base_cats = {
             db_mod.get_base_category_name(a.category)
@@ -998,6 +1068,13 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
             "all_sub_winnings": all_sub_winnings,
             "recent_winnings": recent_winnings,
             "has_won_weekly": has_won_weekly,
+            "has_won_grand": has_won_grand,
+            "is_sub_excluded": is_sub_excluded,
+            "excluded_win_record": excluded_win_record,
+            "max_late_inc": max_late_inc,
+            "is_incentive_elig_real": is_incentive_elig_real,
+            "is_grand_elig_real": is_grand_elig_real,
+            "grand_status_note": grand_status_note,
             "announcements": announcements,
             "now": now_time,
             # إحصائيات الانضباط للأيقونات التحفيزية

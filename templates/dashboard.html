@@ -1389,18 +1389,44 @@
         {% set paid_count_total = workflow_data.payments_current_cycle | selectattr('is_paid') | list | length %}
         {% set total_count_all  = workflow_data.payments_current_cycle | length %}
         {% set cup_pct          = ((paid_count_total / (total_count_all if total_count_all > 0 else 1)) * 100) | round(0) | int %}
-        {# ── الأهليات ── #}
-        {% set is_committed      = (fin_status == 'committed') %}
+        {% if is_sub_excluded %}
+        <div style="background: linear-gradient(135deg, rgba(220, 38, 38, 0.18) 0%, rgba(15, 23, 42, 0.85) 100%); border: 1.5px solid rgba(239, 68, 68, 0.55); border-radius: 18px; padding: 1.25rem 1.4rem; margin-bottom: 1.5rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;">
+            <div style="display: flex; align-items: flex-start; gap: 12px; flex: 1 1 280px;">
+                <span style="font-size: 1.9rem;">🚫</span>
+                <div>
+                    <div style="color: #fca5a5; font-size: 1.05rem; font-weight: 800; margin-bottom: 4px;">هذا الحساب ضمن قائمة المستبعدين</div>
+                    <div style="color: #cbd5e1; font-size: 0.88rem; line-height: 1.6;">
+                        تم إيقاف توليد أقساط جديدة لهذا الحساب ولا يدخل في القرعات الأسبوعية أو التحفيزية أو الكبرى.
+                        {% if excluded_win_record %}
+                            <br><strong style="color: #fde047;">🎯 حالة قرعة المستبعدين:</strong>
+                            {% if excluded_win_record.is_received %}
+                                <span style="color: #4ade80; font-weight: 700;">تم الفوز وإتمام التسوية المالية وتسليم مبلغ {{ "{:,.0f}".format(excluded_win_record.payout_amount or 0) }} ر.ي ✅</span>
+                            {% else %}
+                                <span style="color: #fbbf24; font-weight: 700;">تم الفوز في قرعة المستبعدين — بانتظار إتمام التسوية المالية مع الإدارة ⏳</span>
+                            {% endif %}
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+            <div style="background: rgba(15, 23, 42, 0.65); border: 1px solid rgba(248, 113, 113, 0.35); border-radius: 12px; padding: 10px 16px; text-align: center;">
+                <div style="font-size: 0.78rem; color: #94a3b8;">إجمالي ما سددته فعلياً</div>
+                <div style="font-size: 1.2rem; font-weight: 900; color: #f8fafc;">{{ "{:,.0f}".format(total_paid or 0) }} ر.ي</div>
+            </div>
+        </div>
+        {% endif %}
+
+        {# ── الأهليات (محسوبة بدقة من الخادم ومطابقة لقواعد السحب الفعلية) ── #}
+        {% set is_committed      = (fin_status == 'committed' and not is_sub_excluded) %}
         {% set is_weekly_elig    = (is_committed and not has_won_weekly) %}
         {# ── حسابات النجمة التحفيزية (من backend) ── #}
         {# on_time_count, late_count, unpaid_overdue تُحسب في main.py #}
         {% set star_total     = total_count_all %}
         {% set star_green_pct = ((on_time_count / (star_total if star_total > 0 else 1)) * 100) | round(0) | int %}
         {% set star_red_pct   = (((late_count + unpaid_overdue) / (star_total if star_total > 0 else 1)) * 100) | round(0) | int %}
-        {% set has_any_red    = (late_count + unpaid_overdue) > 0 %}
-        {% set is_incentive_elig = (on_time_count > 0 and late_count == 0 and unpaid_overdue == 0 and is_committed) %}
-        {# ── تاج القرعة الكبرى ── #}
-        {% set is_grand_elig   = (is_committed and is_incentive_elig) %}
+        {% set has_any_red    = (late_count > (max_late_inc or 0)) or (unpaid_overdue > 0) %}
+        {% set is_incentive_elig = is_incentive_elig_real %}
+        {# ── تاج القرعة الكبرى (يفحص التأهل للتحفيزية في جميع أسابيع الفترة) ── #}
+        {% set is_grand_elig   = is_grand_elig_real %}
 
         <div class="eligibility-section">
 
@@ -1728,15 +1754,13 @@
                         {% if is_incentive_elig %}✅{% else %}◯{% endif %} تحفيزية
                     </span>
                 </div>
-                <div class="fill-progress-label">
-                    {% if is_grand_elig %}الشروط مكتملة
-                    {% elif is_weekly_elig or is_incentive_elig %}شرط واحد مكتمل (٥٠٪)
-                    {% else %}الشروط غير مكتملة{% endif %}
+                <div class="fill-progress-label" style="font-size: 0.74rem; line-height: 1.4;">
+                    {{ grand_status_note }}
                 </div>
-                {% if is_grand_elig %}
+                {% if has_won_grand %}
+                <span class="eligibility-badge elig-badge-gold">🏆 فائز بالقرعة الكبرى</span>
+                {% elif is_grand_elig %}
                 <span class="eligibility-badge elig-badge-gold">🏅 مؤهل للقرعة الكبرى</span>
-                {% elif is_weekly_elig or is_incentive_elig %}
-                <span class="eligibility-badge elig-badge-no" style="color:#94a3b8;">⚡ في الطريق إليها</span>
                 {% else %}
                 <span class="eligibility-badge elig-badge-no">⏳ غير مؤهل حالياً</span>
                 {% endif %}
