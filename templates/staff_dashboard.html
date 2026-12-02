@@ -510,6 +510,26 @@
                             </button>
                         </div>
                     </div>
+
+                    <!-- Card 4: Excluded Subscribers Draw -->
+                    <div class="draw-action-card" style="border-top: 4px solid #d97706;">
+                        <div>
+                            <div class="draw-card-header">
+                                <h3 class="draw-card-title" style="color: #b45309;">قرعة المستبعدين</h3>
+                                <span class="draw-card-badge" style="background: #fef3c7; color: #92400e;">⚖️ منفصلة</span>
+                            </div>
+                            <p class="draw-card-desc">سحب خاص ومنفصل للمشتركين المستبعدين الذين لم يفوزوا مسبقاً فقط (لتغطية العجز وتسوية حساب الفائز).</p>
+                            <div class="draw-card-stat">
+                                <span class="stat-count-label">المستبعدون المؤهلون:</span>
+                                <span id="card-excluded-count" class="stat-count-num text-amber">0</span>
+                            </div>
+                        </div>
+                        <div>
+                            <button type="button" class="btn-compact" style="width: 100%; height: 44px; font-size: 0.95rem; background: #d97706; color: white; font-weight: 800;" onclick="initiateDraw('قرعة المستبعدين')">
+                                <span>🎲</span> بدء قرعة المستبعدين
+                            </button>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- Candidates List Section -->
@@ -556,6 +576,7 @@
                                 <option value="القرعة الاسبوعية">القرعة الاسبوعية</option>
                                 <option value="الجائزة التحفيزية">الجائزة التحفيزية</option>
                                 <option value="الجائزة الكبرى">الجائزة الكبرى</option>
+                                <option value="قرعة المستبعدين">قرعة المستبعدين</option>
                             </select>
 
                             <label class="compact-label">الفئة المالية:</label>
@@ -1199,7 +1220,7 @@
             }
         }
     </script>
-    <script src="/static/js/staff_draw.js?v=2.5"></script>
+    <script src="/static/js/staff_draw.js?v=2.6"></script>
     <script src="/static/js/staff_capital.js?v=1.0"></script>
     {% endif %}
     <!-- نظام تسجيل الخروج التلقائي عند عدم النشاط -->

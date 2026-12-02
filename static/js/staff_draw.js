@@ -96,20 +96,24 @@
             const catParam = cat === 'الكل' ? '' : `&category=${encodeURIComponent(cat)}`;
 
             try {
-                // Fetch weekly candidates count
-                const [weeklyRes, incentiveRes, grandRes] = await Promise.all([
+                // Fetch candidates count for all 4 draws (including Excluded Draw)
+                const [weeklyRes, incentiveRes, grandRes, excludedRes] = await Promise.all([
                     fetch(`/api/v1/draw/candidates?draw_type=${encodeURIComponent('القرعة الاسبوعية')}${catParam}`),
                     fetch(`/api/v1/draw/candidates?draw_type=${encodeURIComponent('الجائزة التحفيزية')}${catParam}`),
-                    fetch(`/api/v1/draw/candidates?draw_type=${encodeURIComponent('الجائزة الكبرى')}${catParam}`)
+                    fetch(`/api/v1/draw/candidates?draw_type=${encodeURIComponent('الجائزة الكبرى')}${catParam}`),
+                    fetch(`/api/v1/draw/candidates?draw_type=${encodeURIComponent('قرعة المستبعدين')}${catParam}`)
                 ]);
 
                 const weeklyList = weeklyRes.ok ? await weeklyRes.json() : [];
                 const incentiveList = incentiveRes.ok ? await incentiveRes.json() : [];
                 const grandList = grandRes.ok ? await grandRes.json() : [];
+                const excludedList = excludedRes.ok ? await excludedRes.json() : [];
 
                 document.getElementById('card-weekly-count').textContent = weeklyList.length;
                 document.getElementById('card-incentive-count').textContent = incentiveList.length;
                 document.getElementById('card-grand-count').textContent = grandList.length;
+                const exCountEl = document.getElementById('card-excluded-count');
+                if (exCountEl) exCountEl.textContent = excludedList.length;
             } catch (e) {
                 console.error("Update draw card counts error:", e);
             }
@@ -211,6 +215,30 @@
                     openGrandPeriodModal(periodsCount, weeksCount);
                     return;
                 }
+            }
+
+            if (drawType === 'قرعة المستبعدين') {
+                // عرض تقرير المستبعدين الداخلين في السحب في الجدول وفي رسالة التأكيد قبل دوران العجلة
+                const badgeEl = document.getElementById('count-cand-badge');
+                if (badgeEl) badgeEl.textContent = drawState.currentCandidates.length;
+                renderCandidatesTable(drawState.currentCandidates);
+
+                const previewLines = drawState.currentCandidates.slice(0, 10).map(
+                    c => `• #${c.number} — ${c.name} (${c.category}) | مدفوع: ${Number(c.total_paid || 0).toLocaleString('en-US')} ر.ي`
+                ).join('\n');
+                const moreTxt = drawState.currentCandidates.length > 10
+                    ? `\n... و (${drawState.currentCandidates.length - 10}) مستبعدين آخرين`
+                    : '';
+
+                if (!confirm(
+                    `⚖️ تقرير المستبعدين الداخلين في قرعة المستبعدين (${drawState.currentCandidates.length} مستبعد):\n\n` +
+                    `${previewLines}${moreTxt}\n\n` +
+                    `هل تريد تدوير العجلة الآن واختيار مستبعد واحد عشوائياً؟`
+                )) {
+                    return;
+                }
+                startDrawAnimation(drawType, 1);
+                return;
             }
 
             if (!confirm(`هل أنت متأكد من بدء '${drawType}' الآن؟\nعدد المؤهلين: ${drawState.currentCandidates.length} مشترك.`)) {
