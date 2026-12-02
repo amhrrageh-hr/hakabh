@@ -10,7 +10,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@300;400;500;700;800;900&display=swap" rel="stylesheet">
     <link rel="manifest" href="/static/manifest.json">
     <script src="/static/pwa-register.js" defer></script>
-    <link rel="stylesheet" href="/static/css/staff_dashboard.css?v=2.2">
+    <link rel="stylesheet" href="/static/css/staff_dashboard.css?v=2.3">
 
 </head>
 <body>
@@ -56,7 +56,7 @@
                 </div>
                 {% endif %}
                 {% if staff.role == 'مدير' %}
-                <button type="button" id="btn-toggle-reg-web" onclick="toggleWebRegistration()" title="فتح أو إغلاق التسجيل العام للمشتركين في الموقع" style="height:42px;padding:0 14px;font-weight:800;border-radius:10px;border:1.5px solid {% if registration_open %}#86efac{% else %}#fca5a5{% endif %};background:{% if registration_open %}#dcfce7{% else %}#fee2e2{% endif %};color:{% if registration_open %}#166534{% else %}#991b1b{% endif %};cursor:pointer;font-family:inherit;font-size:0.86rem;display:flex;align-items:center;gap:6px;">
+                <button type="button" id="btn-toggle-reg-web" onclick="toggleWebRegistration()" title="فتح أو إغلاق التسجيل العام للمشتركين في الموقع" class="btn-reg-toggle {% if registration_open %}is-open{% else %}is-closed{% endif %}">
                     <span id="reg-web-icon">{% if registration_open %}🔓{% else %}🔒{% endif %}</span>
                     <span id="reg-web-text">{% if registration_open %}التسجيل مفتوح{% else %}التسجيل مغلق{% endif %}</span>
                 </button>

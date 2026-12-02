@@ -1626,9 +1626,8 @@
                     const isOpen = !!data.registration_open;
                     if (icon) icon.textContent = isOpen ? '🔓' : '🔒';
                     if (txt) txt.textContent = isOpen ? 'التسجيل مفتوح' : 'التسجيل مغلق';
-                    btn.style.background = isOpen ? '#dcfce7' : '#fee2e2';
-                    btn.style.borderColor = isOpen ? '#86efac' : '#fca5a5';
-                    btn.style.color = isOpen ? '#166534' : '#991b1b';
+                    btn.classList.toggle('is-open', isOpen);
+                    btn.classList.toggle('is-closed', !isOpen);
                 } else {
                     alert(data.error || 'تعذر تحديث حالة التسجيل');
                 }

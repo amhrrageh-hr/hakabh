@@ -220,6 +220,32 @@
             transform: translateY(-1px);
         }
 
+        .btn-reg-toggle {
+            height: 42px;
+            padding: 0 14px;
+            font-weight: 800;
+            border-radius: 10px;
+            cursor: pointer;
+            font-family: inherit;
+            font-size: 0.86rem;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            transition: all 0.2s ease;
+        }
+
+        .btn-reg-toggle.is-open {
+            background: #dcfce7;
+            border: 1.5px solid #86efac;
+            color: #166534;
+        }
+
+        .btn-reg-toggle.is-closed {
+            background: #fee2e2;
+            border: 1.5px solid #fca5a5;
+            color: #991b1b;
+        }
+
         /* ── Main Navigation Tabs ── */
         .nav-tabs {
             display: flex;
