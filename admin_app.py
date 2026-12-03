@@ -526,7 +526,7 @@ class AdminApp(QMainWindow, DashboardMixin, SubscribersMixin, SettingsMixin, Cap
                 self.db.add(new_staff)
                 setting = self.db.query(db_mod.Setting).filter(db_mod.Setting.key == "require_login_password").first()
                 if not setting:
-                    self.db.add(db_mod.Setting(key="require_login_password", value="0"))
+                    self.db.add(db_mod.Setting(key="require_login_password", value="1"))
                 self.db.commit()
                 self.logged_in_staff = new_staff
                 return True
@@ -1107,7 +1107,6 @@ class AdminApp(QMainWindow, DashboardMixin, SubscribersMixin, SettingsMixin, Cap
                 background-color: #e2e8f0;
             }
         """)
-
         self.settings_sidebar.addItem("إعدادات الشركة")
         self.settings_sidebar.addItem("إعدادات الفئات")
         self.settings_sidebar.addItem("إعدادات الأمان")

@@ -147,13 +147,76 @@ class SessionInactivityMiddleware(BaseHTTPMiddleware):
 
         return await call_next(request)
 
-# Add Inactivity Middleware and Session Middleware
+# ── حماية ترويسات الأمان HTTP + حظر هجمات التخمين (Rate Limiting) ──
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+        proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "").lower()
+        if proto == "https":
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        return response
+
+
+_rate_limit_buckets: dict = {}
+
+
+def _get_client_ip(request: Request) -> str:
+    try:
+        fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        if fwd:
+            return fwd
+        if request.client and request.client.host:
+            return str(request.client.host)
+    except Exception:
+        pass
+    return "unknown"
+
+
+def _is_rate_limited(bucket_key: str, max_attempts: int, window_seconds: int) -> bool:
+    now = time.time()
+    cutoff = now - window_seconds
+    attempts = [t for t in _rate_limit_buckets.get(bucket_key, []) if t >= cutoff]
+    if attempts:
+        _rate_limit_buckets[bucket_key] = attempts
+    else:
+        _rate_limit_buckets.pop(bucket_key, None)
+    return len(attempts) >= max_attempts
+
+
+def _record_rate_attempt(bucket_key: str) -> None:
+    now = time.time()
+    _rate_limit_buckets.setdefault(bucket_key, []).append(now)
+    # تنظيف وقائي للذاكرة إذا زاد عدد المفاتيح عن 5000
+    if len(_rate_limit_buckets) > 5000:
+        cutoff = now - 900
+        for k in list(_rate_limit_buckets.keys()):
+            kept = [t for t in _rate_limit_buckets[k] if t >= cutoff]
+            if kept:
+                _rate_limit_buckets[k] = kept
+            else:
+                _rate_limit_buckets.pop(k, None)
+
+
+def _clear_rate_attempts(bucket_key: str) -> None:
+    _rate_limit_buckets.pop(bucket_key, None)
+
+
+# Add Security Headers, Inactivity Middleware and Session Middleware
 # In Starlette, the LAST added middleware is outermost (runs first)
+app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(SessionInactivityMiddleware)
+_is_prod_https = (
+    os.getenv("SESSION_COOKIE_SECURE", "").lower() == "true"
+    or (bool(os.getenv("RAILWAY_ENVIRONMENT")) and os.getenv("SESSION_COOKIE_SECURE", "").lower() != "false")
+)
 app.add_middleware(
     SessionMiddleware,
     secret_key=secret_key,
-    https_only=os.getenv("SESSION_COOKIE_SECURE", "false").lower() == "true",
+    https_only=_is_prod_https,
     same_site=os.getenv("SESSION_COOKIE_SAMESITE", "lax")
 )
 
@@ -345,6 +408,7 @@ async def get_available_numbers(cat_id: int, db: Session = Depends(get_db)):
 
 @app.post("/register")
 async def register_subscriber(
+    request: Request,
     name: str = Form(...),
     phone: str = Form(...),
     password: str = Form(...),
@@ -355,6 +419,11 @@ async def register_subscriber(
     number_id: int = Form(...),
     db: Session = Depends(get_db)
 ):
+    reg_rl_key = f"register:{_get_client_ip(request)}"
+    if _is_rate_limited(reg_rl_key, max_attempts=10, window_seconds=600):
+        return JSONResponse(status_code=429, content={"message": "تم تجاوز الحد المسموح لطلبات التسجيل مؤقتاً. يرجى المحاولة بعد قليل."})
+    _record_rate_attempt(reg_rl_key)
+
     if not is_registration_open(db):
         return JSONResponse(status_code=400, content={"message": "التسجيل مغلق حالياً"})
 
@@ -477,11 +546,23 @@ async def register_subscriber(
         return JSONResponse(content={"message": "تم حجز الرقم وتقديم طلبك بنجاح!"})
     except Exception as e:
         db.rollback()
-        return JSONResponse(status_code=500, content={"message": f"حدث خطأ أثناء الحفظ: {str(e)}"})
+        logger.exception("Registration error: %s", e)
+        return JSONResponse(status_code=500, content={"message": "حدث خطأ غير متوقع أثناء التسجيل. يرجى المحاولة لاحقاً."})
 
-# مسار استقبال اتصالات الـ WebSocket من متصفح المشترك
+# مسار استقبال اتصالات الـ WebSocket من متصفح المشترك (محمي بالتحقق من الجلسة)
 @app.websocket("/ws/notifications/{subscriber_id}")
 async def websocket_endpoint(websocket: WebSocket, subscriber_id: int):
+    try:
+        sess = websocket.scope.get("session") or {}
+        sess_sub_id = sess.get("sub_id")
+        sess_staff_id = sess.get("staff_id")
+        if not sess_staff_id and (sess_sub_id is None or int(sess_sub_id) != int(subscriber_id)):
+            await websocket.close(code=1008)
+            return
+    except Exception:
+        await websocket.close(code=1008)
+        return
+
     await manager.connect(websocket, subscriber_id)
     try:
         while True:
@@ -503,14 +584,25 @@ async def login_auth(
     try:
         # نقوم بتنظيف المدخلات مع الحفاظ على الأحرف لأن رقم الحساب قد يحتوي على أحرف (مثل A-1)
         raw_input = subscriber_number.strip()
+        client_ip = _get_client_ip(request)
+        login_rl_key = f"login:{client_ip}:{raw_input.lower()}"
+        if _is_rate_limited(login_rl_key, max_attempts=8, window_seconds=300):
+            return JSONResponse(
+                status_code=429,
+                content={"message": "تم تجاوز عدد محاولات الدخول الفاشلة. يرجى الانتظار 5 دقائق ثم المحاولة مجدداً."}
+            )
         
         # 1. محاولة تسجيل الدخول كموظف أولاً
         staff = db.query(db_mod.Staff).filter(db_mod.Staff.staff_id_code == raw_input).first()
         if staff:
             if security.verify_password(password, staff.password):
+                _clear_rate_attempts(login_rl_key)
                 request.session["staff_id"] = int(staff.id)
                 request.session["last_activity"] = int(time.time())
                 return JSONResponse(content={"success": True, "user_type": "staff"})
+            else:
+                _record_rate_attempt(login_rl_key)
+                return JSONResponse(status_code=401, content={"message": "بيانات الدخول غير صحيحة"})
 
         # 2. إذا لم يكن موظفاً، ننتقل لمنطق المشتركين
         normalized_number = raw_input.lower()
@@ -573,6 +665,7 @@ async def login_auth(
             )
 
         if not sub:
+            _record_rate_attempt(login_rl_key)
             print(f"[login] لم يتم العثور على المشترك: {raw_input}", flush=True)
             return JSONResponse(status_code=401, content={"message": "بيانات الدخول غير صحيحة"})
 
@@ -590,8 +683,10 @@ async def login_auth(
                 print(f"[login] password-upgrade-failed: {ex}", flush=True)
 
         if not verified:
+            _record_rate_attempt(login_rl_key)
             return JSONResponse(status_code=401, content={"message": "بيانات الدخول غير صحيحة"})
 
+        _clear_rate_attempts(login_rl_key)
         # تخزين معرف المشترك في الجلسة ووقت آخر نشاط
         sub_id_int = int(sub.id)
         request.session["sub_id"] = sub_id_int
@@ -1924,7 +2019,8 @@ async def save_cycle_settings_api(request: Request, db: Session = Depends(get_db
         return JSONResponse(status_code=400, content={"success": False, "message": "يرجى إدخال أرقام وتواريخ صحيحة"})
     except Exception as e:
         db.rollback()
-        return JSONResponse(status_code=500, content={"success": False, "message": f"خطأ أثناء الحفظ: {str(e)}"})
+        logger.exception("Cycle settings save error: %s", e)
+        return JSONResponse(status_code=500, content={"success": False, "message": "حدث خطأ داخلي أثناء حفظ الإعدادات"})
 
 
 @app.post("/api/cycles/generate-schedule")
@@ -2425,7 +2521,8 @@ async def get_site_visitors_stats(
     """إحصائيات الزيارات والمشتركين المتصلين حالياً للموظفين والإدارة مع دعم الموسم والفترة"""
     staff_id = request.session.get("staff_id")
     api_key_header = request.headers.get("x-api-key")
-    admin_key = os.getenv("ADMIN_API_KEY", "hakbah_api_sec_994a3bc1e8204d88e07a216f49b")
+    from api.auth import get_configured_api_key
+    admin_key = get_configured_api_key()
     api_key_valid = bool(api_key_header and secrets.compare_digest(api_key_header, admin_key))
     if not staff_id and not api_key_valid:
         return JSONResponse(status_code=403, content={"error": "غير مصرح"})
@@ -2557,7 +2654,8 @@ async def get_visiting_subscribers_list(
     """قائمة المشتركين حسب حالة زيارتهم للموقع (زاروا / لم يزوروا / الكل) مع الفلترة والبحث"""
     staff_id = request.session.get("staff_id")
     api_key_header = request.headers.get("x-api-key")
-    admin_key = os.getenv("ADMIN_API_KEY", "hakbah_api_sec_994a3bc1e8204d88e07a216f49b")
+    from api.auth import get_configured_api_key
+    admin_key = get_configured_api_key()
     api_key_valid = bool(api_key_header and secrets.compare_digest(api_key_header, admin_key))
     if not staff_id and not api_key_valid:
         return JSONResponse(status_code=403, content={"error": "غير مصرح"})
@@ -2665,7 +2763,8 @@ async def api_toggle_registration(request: Request, db: Session = Depends(get_db
         return JSONResponse(content={"success": True, "registration_open": new_open})
     except Exception as e:
         db.rollback()
-        return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+        logger.exception("Toggle registration error: %s", e)
+        return JSONResponse(status_code=500, content={"success": False, "error": "حدث خطأ داخلي أثناء تحديث حالة التسجيل"})
 
 
 @app.post("/api/admin/generate-daily-payments")
