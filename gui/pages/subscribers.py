@@ -324,7 +324,13 @@ class SubscribersMixin:
             elif cat_name == "قائمة المستبعدين":
                 base_query = base_query.filter(db_mod.Subscriber.status == "excluded")
             elif cat_name != "الكل":
-                base_query = base_query.filter(db_mod.Subscriber.category == cat_name, db_mod.Subscriber.status != "excluded")
+                base_query = base_query.filter(
+                    db_mod.Subscriber.category == cat_name,
+                    db_mod.Subscriber.status != "excluded",
+                    db_mod.Subscriber.status != "rejected"
+                )
+            else:
+                base_query = base_query.filter(db_mod.Subscriber.status != "rejected")
                 
             subs = base_query.all()
             
@@ -770,6 +776,13 @@ class SubscribersMixin:
             btn_approve.setStyleSheet("font-size: 11px; background-color: #10b981; color: white;")
             btn_approve.clicked.connect(lambda checked, sid=s.id: self.approve_subscriber(sid))
             actions_lay.addWidget(btn_approve, 1)
+
+            btn_reject = QPushButton("رفض")
+            btn_reject.setObjectName("DangerBtn")
+            btn_reject.setFixedHeight(28)
+            btn_reject.setStyleSheet("font-size: 11px; background-color: #ef4444; color: white; font-weight: bold;")
+            btn_reject.clicked.connect(lambda checked, sid=s.id: self.reject_subscriber(sid))
+            actions_lay.addWidget(btn_reject, 1)
         elif s.status == "excluded":
             btn_reactivate = QPushButton("إلغاء الاستبعاد")
             btn_reactivate.setObjectName("PrimaryBtn")
@@ -1031,7 +1044,105 @@ class SubscribersMixin:
             sub.status = "accepted"
             self.db.commit()
             self.load_subscribers()
+            if hasattr(self, 'refresh_stats'):
+                try:
+                    self.refresh_stats()
+                except Exception:
+                    pass
             ModernDialog(self, "نجاح", f"تم قبول المشترك {sub.name} بنجاح").exec()
+
+    def reject_subscriber(self, sid):
+        """رفض طلب انضمام مع كتابة سبب الرفض وتحرير الرقم المحجوز؛ ويُحذف الطلب تلقائياً بعد مشاهدة المشترك لرسالة الرفض."""
+        sub = self.db.get(db_mod.Subscriber, sid)
+        if not sub:
+            return
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle("رفض طلب الانضمام")
+        dlg.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        dlg.setMinimumWidth(440)
+
+        lay = QVBoxLayout(dlg)
+        lay.setContentsMargins(20, 20, 20, 20)
+        lay.setSpacing(12)
+
+        hdr = QLabel(f"🚫 رفض طلب انضمام: {sub.name} ({sub.subscriber_number or '-'})")
+        hdr.setStyleSheet("font-size: 15px; font-weight: bold; color: #ef4444;")
+        hdr.setWordWrap(True)
+        lay.addWidget(hdr)
+
+        hint = QLabel(
+            "سيتم تحرير رقم المشترك فوراً وإظهار سبب الرفض للمشترك عند دخوله للموقع، "
+            "وبعد مشاهدته للرسالة وخروجه منها سيُحذف سجل طلبه تلقائياً."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet("font-size: 12px; color: #64748b;")
+        lay.addWidget(hint)
+
+        lbl_reason = QLabel("سبب الرفض (يظهر للمشترك):")
+        lbl_reason.setStyleSheet("font-weight: bold;")
+        lay.addWidget(lbl_reason)
+
+        txt_reason = QTextEdit()
+        txt_reason.setPlaceholderText("اكتب سبب الرفض هنا (مثال: بيانات غير مكتملة، رقم هاتف غير صحيح، عدم مطابقة الشروط)...")
+        txt_reason.setFixedHeight(95)
+        lay.addWidget(txt_reason)
+
+        btns_lay = QHBoxLayout()
+        btn_confirm = QPushButton("تأكيد الرفض")
+        btn_confirm.setObjectName("DangerBtn")
+        btn_confirm.setFixedHeight(38)
+        btn_confirm.setStyleSheet("background-color: #dc2626; color: white; font-weight: bold; border-radius: 6px; padding: 0 18px;")
+        btn_confirm.clicked.connect(dlg.accept)
+
+        btn_cancel = QPushButton("إلغاء")
+        btn_cancel.setObjectName("SecondaryBtn")
+        btn_cancel.setFixedHeight(38)
+        btn_cancel.clicked.connect(dlg.reject)
+
+        btns_lay.addWidget(btn_confirm)
+        btns_lay.addWidget(btn_cancel)
+        lay.addLayout(btns_lay)
+
+        if not dlg.exec():
+            return
+
+        reason_val = txt_reason.toPlainText().strip() or "لم يتم قبول الطلب من قبل الإدارة."
+        try:
+            # 1. تحرير أي رقم محجوز مرتبط بهذا الطلب فوراً ليعود متاحاً في الموقع
+            nums_q = self.db.query(db_mod.SubscriberNumber).filter(
+                db_mod.SubscriberNumber.subscriber_id == sub.id
+            )
+            nums_q.update({
+                db_mod.SubscriberNumber.is_reserved: False,
+                db_mod.SubscriberNumber.subscriber_id: None
+            }, synchronize_session=False)
+            if sub.selected_number_id:
+                sel_num = self.db.get(db_mod.SubscriberNumber, sub.selected_number_id)
+                if sel_num:
+                    sel_num.is_reserved = False
+                    sel_num.subscriber_id = None
+                sub.selected_number_id = None
+
+            # 2. تحديث حالة الطلب وحفظ سبب الرفض
+            sub.status = "rejected"
+            sub.exclusion_reason = reason_val
+            self.db.commit()
+
+            self.load_subscribers()
+            if hasattr(self, 'refresh_stats'):
+                try:
+                    self.refresh_stats()
+                except Exception:
+                    pass
+            ModernDialog(
+                self,
+                "تم رفض الطلب",
+                f"تم رفض طلب ({sub.name}) وتحرير الرقم بنجاح.\nسيُحذف الطلب تلقائياً فور مشاهدة المشترك لرسالة الرفض وخروجه منها."
+            ).exec()
+        except Exception as e:
+            self.db.rollback()
+            ModernDialog(self, "خطأ", f"تعذر رفض الطلب: {e}").exec()
     def open_new_group_from_subscribers(self):
         curr_idx = self.sub_tabs.currentIndex()
         cat = None

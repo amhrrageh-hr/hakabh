@@ -812,8 +812,8 @@ async def dashboard(request: Request, db: Session = Depends(get_db)):
         db.commit()
         log_site_visit(db, page="/million-hakbah", sub_id=int(sub.id), request=request)
 
-        # إذا لم يتم قبول المشترك بعد، أعد توجيهه لصفحة الانتظار
-        if (sub.status or "pending") == "pending":
+        # إذا لم يتم قبول المشترك بعد أو تم رفض طلبه، أعد توجيهه لصفحة الانتظار/الرفض
+        if (sub.status or "pending") in ("pending", "rejected"):
             return RedirectResponse(url="/pending")
 
         # ─── توليد الأقساط اليومية المفقودة حتى اليوم (للمقبولين فقط، وليس للمستبعدين) ───
@@ -1341,6 +1341,57 @@ async def pending_page(request: Request, db: Session = Depends(get_db)):
         "sub": sub,
         "category_info": category_info
     })
+
+
+@app.post("/api/subscriber/acknowledge-rejection")
+async def acknowledge_rejection_and_delete(request: Request, db: Session = Depends(get_db)):
+    """حذف سجل طلب الانضمام المرفوض نهائياً بعد مشاهدة المشترك لرسالة الرفض وخروجه منها"""
+    sub_id = request.session.get("sub_id")
+    if not sub_id:
+        request.session.clear()
+        return JSONResponse(content={"success": True, "redirect": "/login"})
+
+    sub = db.get(db_mod.Subscriber, int(sub_id))
+    if not sub:
+        request.session.clear()
+        return JSONResponse(content={"success": True, "redirect": "/login"})
+
+    # حماية صارمة: لا يُحذف أبداً إلا الحساب الذي حالته rejected فعلاً
+    if (sub.status or "").strip().lower() != "rejected":
+        return JSONResponse(status_code=400, content={"success": False, "message": "هذا الحساب ليس في حالة رفض"})
+
+    try:
+        # 1. التأكد من تحرير أي رقم محجوز
+        db.query(db_mod.SubscriberNumber).filter(
+            db_mod.SubscriberNumber.subscriber_id == sub.id
+        ).update({
+            db_mod.SubscriberNumber.is_reserved: False,
+            db_mod.SubscriberNumber.subscriber_id: None
+        }, synchronize_session=False)
+        if sub.selected_number_id:
+            sel_num = db.get(db_mod.SubscriberNumber, sub.selected_number_id)
+            if sel_num:
+                sel_num.is_reserved = False
+                sel_num.subscriber_id = None
+            sub.selected_number_id = None
+
+        # 2. تنظيف سجلات الزيارات والأقساط غير المسددة المرتبطة بالطلب المرفوض
+        db.query(db_mod.VisitLog).filter(db_mod.VisitLog.subscriber_id == sub.id).delete(synchronize_session=False)
+        db.query(db_mod.Payment).filter(
+            db_mod.Payment.subscriber_id == sub.id,
+            db_mod.Payment.is_paid == False
+        ).delete(synchronize_session=False)
+
+        # 3. حذف سجل الطلب المرفوض وإغلاق الجلسة
+        _online_subscribers.pop(int(sub.id), None)
+        db.delete(sub)
+        db.commit()
+        request.session.clear()
+        return JSONResponse(content={"success": True, "redirect": "/login"})
+    except Exception as e:
+        db.rollback()
+        logger.exception("Acknowledge rejection delete error: %s", e)
+        return JSONResponse(status_code=500, content={"success": False, "message": "حدث خطأ أثناء إغلاق الطلب"})
 
 
 @app.post("/mark-notifications-seen")
