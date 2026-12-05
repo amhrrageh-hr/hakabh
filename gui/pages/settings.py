@@ -967,6 +967,10 @@ class SettingsMixin:
                 ModernDialog(self, "خطأ", "يجب إدخال اسم الموظف ورقم الموظف الخاص").exec()
                 return
 
+            if new_pwd and len(new_pwd) < 6:
+                ModernDialog(self, "خطأ", "يجب أن تكون كلمة المرور الجديدة 6 أحرف على الأقل.").exec()
+                return
+
             if new_id != staff.staff_id_code:
                 exists = self.db.query(db_mod.Staff).filter(
                     db_mod.Staff.staff_id_code == new_id,

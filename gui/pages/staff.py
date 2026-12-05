@@ -293,34 +293,48 @@ class StaffMixin:
 
     def edit_staff(self, sid):
         staff = self.db.get(db_mod.Staff, sid)
-        if not staff: return
-        
-        dlg = AddStaffDialog(self)
+        if not staff:
+            return
+
+        dlg = AddStaffDialog(self, is_edit=True)
         dlg.setWindowTitle("تعديل بيانات الموظف")
-        dlg.ent_name.setText(staff.name)
-        dlg.ent_phone.setText(staff.phone)
-        dlg.ent_staff_id.setText(staff.staff_id_code)
-        dlg.ent_pwd.setPlaceholderText("اتركه فارغاً للإبقاء على الكلمة القديمة")
+        dlg.ent_name.setText(staff.name or "")
+        dlg.ent_phone.setText(staff.phone or "")
+        dlg.ent_staff_id.setText(staff.staff_id_code or "")
+        dlg.ent_pwd.setPlaceholderText("اتركه فارغاً للإبقاء على الكلمة القديمة (6 أحرف على الأقل)")
         if staff.role:
             dlg.role_combo.setCurrentText(staff.role)
-        
+
         if dlg.exec():
             new_name = dlg.ent_name.text().strip()
             new_phone = dlg.ent_phone.text().strip()
             new_id = dlg.ent_staff_id.text().strip()
             new_pwd = dlg.ent_pwd.text().strip()
             new_role = dlg.role_combo.currentText()
-            
+
             if not new_name or not new_id:
                 ModernDialog(self, "خطأ", "يجب إدخال اسم الموظف ورقمه").exec()
                 return
 
+            if new_pwd and len(new_pwd) < 6:
+                ModernDialog(self, "خطأ", "يجب أن تكون كلمة المرور الجديدة 6 أحرف على الأقل.").exec()
+                return
+
             if new_id != staff.staff_id_code:
-                exists = self.db.query(db_mod.Staff).filter(db_mod.Staff.staff_id_code == new_id).first()
+                exists = self.db.query(db_mod.Staff).filter(
+                    db_mod.Staff.staff_id_code == new_id,
+                    db_mod.Staff.id != sid
+                ).first()
                 if exists:
                     ModernDialog(self, "خطأ", "رقم الموظف الجديد مسجل مسبقاً لموظف آخر").exec()
                     return
-            
+
+            if staff.role == "مدير" and new_role != "مدير":
+                mgr_cnt = self.db.query(db_mod.Staff).filter(db_mod.Staff.role == "مدير").count()
+                if mgr_cnt <= 1:
+                    ModernDialog(self, "تنبيه", "لا يمكن تخفيض صلاحية آخر مدير في النظام.").exec()
+                    return
+
             try:
                 staff.name = new_name
                 staff.phone = new_phone
@@ -329,7 +343,16 @@ class StaffMixin:
                 if new_pwd:
                     staff.password = security.hash_password(new_pwd)
                 self.db.commit()
+                if getattr(self, "logged_in_staff", None) and self.logged_in_staff.id == staff.id:
+                    self.logged_in_staff = staff
+                    if hasattr(self, "update_logged_in_user"):
+                        self.update_logged_in_user()
                 self.load_staff_list()
+                if hasattr(self, "refresh_user_permissions_table"):
+                    try:
+                        self.refresh_user_permissions_table()
+                    except Exception:
+                        pass
                 ModernDialog(self, "نجاح", "تم تعديل بيانات الموظف بنجاح").exec()
             except Exception as e:
                 self.db.rollback()
