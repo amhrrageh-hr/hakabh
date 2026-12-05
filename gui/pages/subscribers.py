@@ -1350,7 +1350,23 @@ class SubscribersMixin:
     def open_batch_payment(self):
         dialog = BatchPaymentDialog(self, self.db)
         dialog.exec()
-        QTimer.singleShot(0, self.load_subscribers)
+        def _after_batch():
+            try:
+                self.load_subscribers()
+            except Exception:
+                pass
+            if hasattr(self, 'refresh_stats'):
+                try:
+                    self.refresh_stats()
+                except Exception:
+                    pass
+            if getattr(self, 'page_capital', None) is not None:
+                try:
+                    self.refresh_capital_stats()
+                    self.refresh_current_capital_tab()
+                except Exception:
+                    pass
+        QTimer.singleShot(0, _after_batch)
     def show_sub_context_menu(self, pos, table):
         row = table.rowAt(pos.y())
         if row < 0: return
