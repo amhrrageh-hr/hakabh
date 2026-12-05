@@ -188,7 +188,15 @@ class SettingsMixin:
         l2.addLayout(num_form)
         bs = QPushButton("توليد وحفظ الأرقام"); bs.setObjectName("PrimaryBtn"); bs.clicked.connect(self.add_numbers); l2.addWidget(bs)
         
-        l2.addWidget(QLabel("الأرقام المسجلة في هذه الفئة:"))
+        nums_hdr = QHBoxLayout()
+        nums_hdr.addWidget(QLabel("الأرقام المسجلة في هذه الفئة:"))
+        nums_hdr.addStretch()
+        btn_del_unreserved = QPushButton("🗑️ حذف جميع الأرقام غير المحجوزة")
+        btn_del_unreserved.setObjectName("DangerBtn")
+        btn_del_unreserved.setStyleSheet("padding: 4px 12px; font-size: 12px; font-weight: bold;")
+        btn_del_unreserved.clicked.connect(self.delete_all_unreserved_numbers)
+        nums_hdr.addWidget(btn_del_unreserved)
+        l2.addLayout(nums_hdr)
         self.table_nums = QTableWidget()
         self.table_nums.setColumnCount(3)
         self.table_nums.setHorizontalHeaderLabels(["الرقم", "الحالة", "إجراء"])
@@ -1159,25 +1167,51 @@ class SettingsMixin:
         try:
             amount = float(amount_str)
             prize = float(prize_str) if prize_str else 0.0
-            # Check if name exists
-            exists = self.db.query(db_mod.Category).filter(db_mod.Category.name == name).first()
-            if exists:
-                ModernDialog(self, "خطأ", "هذا الاسم موجود بالفعل").exec()
+            if amount <= 0:
+                ModernDialog(self, "خطأ", "المبلغ اليومي يجب أن يكون أكبر من صفر").exec()
                 return
-            
+            if prize < 0:
+                ModernDialog(self, "خطأ", "مبلغ الجائزة لا يمكن أن يكون سالباً").exec()
+                return
+
             season_id = self.com_add_cat_season.currentData() if hasattr(self, 'com_add_cat_season') else None
-            if not season_id:
+            if not season_id or season_id == -1:
                 curr_s = db_mod.get_current_season(self.db)
                 season_id = curr_s.id if curr_s else None
-                
+
+            # منع تكرار الاسم داخل نفس الموسم فقط (يُسمح بنفس الاسم في موسم آخر)
+            q_exists = self.db.query(db_mod.Category).filter(db_mod.Category.name == name)
+            if season_id:
+                q_exists = q_exists.filter(db_mod.Category.season_id == season_id)
+            if q_exists.first():
+                ModernDialog(self, "خطأ", "هذا الاسم موجود بالفعل في نفس الموسم").exec()
+                return
+
             self.db.add(db_mod.Category(name=name, amount=amount, prize_amount=prize, season_id=season_id))
             self.db.commit()
-            self.en1.clear(); self.en2.clear(); self.en3.clear(); self.refresh_cat_list()
-            if hasattr(self, 'refresh_seasons_list'):
-                self.refresh_seasons_list()
+            self.en1.clear(); self.en2.clear(); self.en3.clear()
+            self._refresh_after_category_change()
             ModernDialog(self, "نجاح", "تمت إضافة الفئة بنجاح").exec()
         except ValueError:
             ModernDialog(self, "خطأ", "المبلغ يجب أن يكون رقماً").exec()
+        except Exception as e:
+            self.db.rollback()
+            ModernDialog(self, "خطأ", f"حدث خطأ أثناء إضافة الفئة: {e}").exec()
+
+    def _refresh_after_category_change(self):
+        """تحديث شامل وآمن لكل الشاشات المرتبطة بالفئات بعد أي إضافة/تعديل/حذف."""
+        if hasattr(self, 'refresh_all_category_views'):
+            try:
+                self.refresh_all_category_views()
+                return
+            except Exception:
+                pass
+        for m_name in ('refresh_cat_list', 'refresh_seasons_list', 'refresh_cycles_cat_list'):
+            if hasattr(self, m_name):
+                try:
+                    getattr(self, m_name)()
+                except Exception:
+                    pass
     def edit_category(self, cid):
         cat = self.db.get(db_mod.Category, cid)
         if not cat: return
@@ -1197,24 +1231,53 @@ class SettingsMixin:
                     
                 new_amount = float(new_amount_str)
                 new_prize = float(new_prize_str) if new_prize_str else 0.0
-                
-                if new_name != old_name:
-                    exists = self.db.query(db_mod.Category).filter(db_mod.Category.name == new_name).first()
-                    if exists:
-                        ModernDialog(self, "خطأ", "هذا الاسم موجود بالفعل").exec()
+                if new_amount <= 0:
+                    ModernDialog(self, "خطأ", "المبلغ اليومي يجب أن يكون أكبر من صفر").exec()
+                    return
+                if new_prize < 0:
+                    ModernDialog(self, "خطأ", "مبلغ الجائزة لا يمكن أن يكون سالباً").exec()
+                    return
+
+                old_season_id = cat.season_id
+                target_season_id = new_season_id if (new_season_id and new_season_id != -1) else old_season_id
+
+                # منع تغيير موسم فئة فيها مشتركون (حتى لا ينفصل المشتركون عن فئتهم)
+                if target_season_id != old_season_id:
+                    q_has_subs = self.db.query(db_mod.Subscriber).filter(db_mod.Subscriber.category == old_name)
+                    if old_season_id:
+                        q_has_subs = q_has_subs.filter(db_mod.Subscriber.season_id == old_season_id)
+                    if q_has_subs.count() > 0:
+                        ModernDialog(self, "خطأ", "لا يمكن نقل فئة تحتوي على مشتركين إلى موسم آخر.").exec()
                         return
-                    # Update all subscribers with the new category name string
-                    self.db.query(db_mod.Subscriber).filter(db_mod.Subscriber.category == old_name).update({db_mod.Subscriber.category: new_name})
-                
+
+                if new_name != old_name or target_season_id != old_season_id:
+                    q_exists = self.db.query(db_mod.Category).filter(
+                        db_mod.Category.name == new_name,
+                        db_mod.Category.id != cat.id
+                    )
+                    if target_season_id:
+                        q_exists = q_exists.filter(db_mod.Category.season_id == target_season_id)
+                    if q_exists.first():
+                        ModernDialog(self, "خطأ", "هذا الاسم موجود بالفعل في نفس الموسم").exec()
+                        return
+
+                if new_name != old_name:
+                    # تحديث اسم الفئة لمشتركي ومصاريف نفس الموسم فقط (عدم المساس بالمواسم الأخرى)
+                    q_upd_subs = self.db.query(db_mod.Subscriber).filter(db_mod.Subscriber.category == old_name)
+                    q_upd_exp = self.db.query(db_mod.Expense).filter(db_mod.Expense.subscriber_category == old_name)
+                    if old_season_id:
+                        q_upd_subs = q_upd_subs.filter(db_mod.Subscriber.season_id == old_season_id)
+                        q_upd_exp = q_upd_exp.filter(db_mod.Expense.season_id == old_season_id)
+                    q_upd_subs.update({db_mod.Subscriber.category: new_name}, synchronize_session=False)
+                    q_upd_exp.update({db_mod.Expense.subscriber_category: new_name}, synchronize_session=False)
+
                 cat.name = new_name
                 cat.amount = new_amount
                 cat.prize_amount = new_prize
-                if new_season_id:
-                    cat.season_id = new_season_id
+                if target_season_id:
+                    cat.season_id = target_season_id
                 self.db.commit()
-                self.refresh_cat_list()
-                if hasattr(self, 'refresh_seasons_list'):
-                    self.refresh_seasons_list()
+                self._refresh_after_category_change()
                 ModernDialog(self, "نجاح", "تم تعديل الفئة بنجاح").exec()
             except ValueError:
                 ModernDialog(self, "خطأ", "المبلغ يجب أن يكون رقماً").exec()
@@ -1516,8 +1579,12 @@ class SettingsMixin:
     def set_season_as_current(self, season_id):
         res = db_mod.set_current_season(self.db, season_id)
         if res:
-            self.refresh_seasons_list()
-            self.refresh_cat_list()
+            if hasattr(self, 'update_header_season_selector'):
+                try:
+                    self.update_header_season_selector()
+                except Exception:
+                    pass
+            self._refresh_after_category_change()
             ModernDialog(self, "نجاح", f"تم تعيين '{res.name}' كموسم نشط حالي بنجاح.").exec()
 
     def delete_season(self, season_id):
@@ -1530,9 +1597,24 @@ class SettingsMixin:
         if cat_count > 0:
             ModernDialog(self, "خطأ", f"لا يمكن حذف هذا الموسم لاحتوائه على {cat_count} فئات.").exec()
             return
+        sub_count = self.db.query(db_mod.Subscriber).filter(db_mod.Subscriber.season_id == season_id).count()
+        exp_count = self.db.query(db_mod.Expense).filter(db_mod.Expense.season_id == season_id).count()
+        win_count = self.db.query(db_mod.Winner).filter(db_mod.Winner.season_id == season_id).count()
+        if sub_count > 0 or exp_count > 0 or win_count > 0:
+            ModernDialog(
+                self,
+                "خطأ",
+                f"لا يمكن حذف هذا الموسم لوجود سجلات مرتبطة به (مشتركون: {sub_count} | مصاريف: {exp_count} | فائزون: {win_count})."
+            ).exec()
+            return
         if ModernDialog(self, "تأكيد", f"هل أنت متأكد من حذف الموسم '{s.name}'؟", is_confirm=True).exec():
             self.db.delete(s)
             self.db.commit()
+            if hasattr(self, 'update_header_season_selector'):
+                try:
+                    self.update_header_season_selector()
+                except Exception:
+                    pass
             self.refresh_seasons_list()
             ModernDialog(self, "نجاح", "تم حذف الموسم بنجاح.").exec()
 
@@ -1541,17 +1623,32 @@ class SettingsMixin:
         cat = self.db.get(db_mod.Category, cid)
         if not cat: return
         
-        sub_count = self.db.query(db_mod.Subscriber).filter(db_mod.Subscriber.category == cat.name).count()
+        q_sub_cnt = self.db.query(db_mod.Subscriber).filter(db_mod.Subscriber.category == cat.name)
+        if cat.season_id:
+            q_sub_cnt = q_sub_cnt.filter(db_mod.Subscriber.season_id == cat.season_id)
+        sub_count = q_sub_cnt.count()
         if sub_count > 0:
             ModernDialog(self, "خطأ", f"لا يمكن حذف هذه الفئة لوجود {sub_count} مشترك فيها").exec()
             return
+
+        reserved_cnt = self.db.query(db_mod.SubscriberNumber).filter(
+            db_mod.SubscriberNumber.category_id == cid,
+            db_mod.SubscriberNumber.is_reserved == True
+        ).count()
+        if reserved_cnt > 0:
+            ModernDialog(self, "خطأ", f"لا يمكن حذف هذه الفئة لوجود {reserved_cnt} رقم محجوز فيها").exec()
+            return
             
         if ModernDialog(self, "تأكيد", f"هل أنت متأكد من حذف الفئة '{cat.name}'؟ سيتم حذف جميع الأرقام المرتبطة بها أيضاً.", is_confirm=True).exec():
-            # Delete numbers first
-            self.db.query(db_mod.SubscriberNumber).filter(db_mod.SubscriberNumber.category_id == cid).delete()
-            self.db.delete(cat)
-            self.db.commit()
-            self.refresh_cat_list()
+            try:
+                # Delete numbers first
+                self.db.query(db_mod.SubscriberNumber).filter(db_mod.SubscriberNumber.category_id == cid).delete(synchronize_session=False)
+                self.db.delete(cat)
+                self.db.commit()
+                self._refresh_after_category_change()
+            except Exception as e:
+                self.db.rollback()
+                ModernDialog(self, "خطأ", f"تعذر حذف الفئة: {e}").exec()
     def add_numbers(self):
         cat_id = self.com.currentData()
         if not cat_id: return
@@ -1561,29 +1658,93 @@ class SettingsMixin:
             start = int(self.en_start.text().strip())
             end = int(self.en_end.text().strip())
             
-            if start > end:
-                ModernDialog(self, "خطأ", "رقم البداية يجب أن يكون أصغر من رقم النهاية").exec()
+            if start <= 0 or end <= 0:
+                ModernDialog(self, "خطأ", "يجب أن تكون أرقام البداية والنهاية أكبر من صفر").exec()
                 return
-                
-            count = 0
+            if start > end:
+                ModernDialog(self, "خطأ", "رقم البداية يجب أن يكون أصغر من أو يساوي رقم النهاية").exec()
+                return
+            total_req = end - start + 1
+            if total_req > 2000:
+                ModernDialog(self, "خطأ", "الحد الأقصى للتوليد في الدفعة الواحدة هو 2000 رقم لضمان سرعة النظام.").exec()
+                return
+
+            # فحص تنبيهي لتعارض البادئة مع فئة/مجموعة أخرى في نفس الموسم
+            target_cat = self.db.get(db_mod.Category, cat_id)
+            if prefix and target_cat:
+                q_other_cats = self.db.query(db_mod.Category.id, db_mod.Category.name).filter(db_mod.Category.id != cat_id)
+                if target_cat.season_id:
+                    q_other_cats = q_other_cats.filter(db_mod.Category.season_id == target_cat.season_id)
+                other_cats = q_other_cats.all()
+                other_ids = [r[0] for r in other_cats]
+                if other_ids:
+                    conflict_num = self.db.query(db_mod.SubscriberNumber).filter(
+                        db_mod.SubscriberNumber.category_id.in_(other_ids),
+                        db_mod.SubscriberNumber.number.like(f"{prefix}%")
+                    ).first()
+                    if conflict_num:
+                        other_name = next((r[1] for r in other_cats if r[0] == conflict_num.category_id), "فئة أخرى")
+                        warn_msg = (
+                            f"تنبيه: البادئة '{prefix}' مستخدمة مسبقاً في ({other_name}) ضمن نفس الموسم "
+                            f"(مثل: {conflict_num.number}).\nهل تريد المتابعة رغم ذلك؟"
+                        )
+                        if not ModernDialog(self, "تحذير تعارض بادئة", warn_msg, is_confirm=True).exec():
+                            return
+
+            existing_nums = {
+                r[0] for r in self.db.query(db_mod.SubscriberNumber.number)
+                .filter(db_mod.SubscriberNumber.category_id == cat_id).all()
+            }
+
+            new_objs = []
             for i in range(start, end + 1):
                 num_str = f"{prefix}{i}"
-                # Check if exists
-                exists = self.db.query(db_mod.SubscriberNumber).filter(
-                    db_mod.SubscriberNumber.category_id == cat_id,
-                    db_mod.SubscriberNumber.number == num_str
-                ).first()
-                
-                if not exists:
-                    self.db.add(db_mod.SubscriberNumber(number=num_str, category_id=cat_id))
-                    count += 1
+                if num_str not in existing_nums:
+                    new_objs.append(db_mod.SubscriberNumber(number=num_str, category_id=cat_id))
+                    existing_nums.add(num_str)
             
+            if new_objs:
+                self.db.add_all(new_objs)
             self.db.commit()
             self.refresh_numbers_list()
-            ModernDialog(self, "نجاح", f"تمت إضافة {count} رقم جديد").exec()
+            ModernDialog(self, "نجاح", f"تمت إضافة {len(new_objs)} رقم جديد").exec()
             self.en_start.clear(); self.en_end.clear()
         except ValueError:
             ModernDialog(self, "خطأ", "يرجى إدخال أرقام صحيحة للبداية والنهاية").exec()
+        except Exception as e:
+            self.db.rollback()
+            ModernDialog(self, "خطأ", f"حدث خطأ أثناء توليد الأرقام: {e}").exec()
+
+    def delete_all_unreserved_numbers(self):
+        cat_id = self.com.currentData() if hasattr(self, 'com') else None
+        if not cat_id:
+            return
+        unreserved_cnt = self.db.query(db_mod.SubscriberNumber).filter(
+            db_mod.SubscriberNumber.category_id == cat_id,
+            db_mod.SubscriberNumber.is_reserved == False
+        ).count()
+        if unreserved_cnt == 0:
+            ModernDialog(self, "تنبيه", "لا توجد أرقام غير محجوزة لحذفها في هذه الفئة.").exec()
+            return
+        cat_name = self.com.currentText()
+        if ModernDialog(
+            self,
+            "تأكيد الحذف الجماعي",
+            f"هل أنت متأكد من حذف جميع الأرقام غير المحجوزة ({unreserved_cnt} رقم) في ({cat_name})؟\n(لن يتم المساس بأي رقم محجوز لمشترك)",
+            is_confirm=True
+        ).exec():
+            try:
+                self.db.query(db_mod.SubscriberNumber).filter(
+                    db_mod.SubscriberNumber.category_id == cat_id,
+                    db_mod.SubscriberNumber.is_reserved == False
+                ).delete(synchronize_session=False)
+                self.db.commit()
+                self.refresh_numbers_list()
+                self.refresh_cat_list()
+                ModernDialog(self, "نجاح", f"تم حذف {unreserved_cnt} رقم غير محجوز بنجاح.").exec()
+            except Exception as e:
+                self.db.rollback()
+                ModernDialog(self, "خطأ", f"حدث خطأ أثناء الحذف: {e}").exec()
     def delete_number(self, nid):
         if ModernDialog(self, "تأكيد", "هل أنت متأكد من حذف هذا الرقم؟", is_confirm=True).exec():
             n = self.db.get(db_mod.SubscriberNumber, nid)
@@ -1620,7 +1781,7 @@ class SettingsMixin:
                 return
 
             # في حالة قاعدة البيانات المحلية SQLite
-            db_path = os.path.join(base_dir, 'hakbah.db')
+            db_path = db_mod.get_local_db_path()
             if not os.path.exists(db_path):
                 ModernDialog(self, "خطأ", "قاعدة البيانات المحلية غير موجودة").exec()
                 return
@@ -1647,13 +1808,60 @@ class SettingsMixin:
                 return
     
             import sys
-            import database as db_mod
+            import sqlite3
             if getattr(sys, 'frozen', False):
                 base_dir = os.path.dirname(sys.executable)
             else:
                 base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
                 
-            db_path = os.path.join(base_dir, 'hakbah.db')
+            # 1. التحقق الصارم من سلامة ملف النسخة الاحتياطية قبل المساس بالقاعدة الحالية
+            try:
+                from gdrive_backup import verify_sqlite_backup_file
+                is_valid, valid_msg = verify_sqlite_backup_file(file_path)
+            except Exception:
+                # فحص احتياطي مباشر بـ sqlite3
+                chk_conn = None
+                try:
+                    chk_conn = sqlite3.connect(file_path, timeout=10.0)
+                    res_chk = chk_conn.execute("PRAGMA integrity_check").fetchone()
+                    is_valid = bool(res_chk and str(res_chk[0]).lower() == "ok")
+                    valid_msg = "سليمة" if is_valid else f"فشل فحص السلامة: {res_chk}"
+                except Exception as chk_err:
+                    is_valid, valid_msg = False, f"ملف غير صالح: {chk_err}"
+                finally:
+                    if chk_conn is not None:
+                        try: chk_conn.close()
+                        except Exception: pass
+
+            if not is_valid:
+                ModernDialog(
+                    self,
+                    "ملف نسخة غير صالح",
+                    f"تم إيقاف الاستعادة لحماية بياناتك الحالية:\n{valid_msg}"
+                ).exec()
+                return
+
+            db_path = db_mod.get_local_db_path()
+
+            # 2. حفظ نسخة أمان تلقائية من القاعدة الحالية قبل الاستبدال
+            if os.path.exists(db_path):
+                try:
+                    safety_dir = os.path.join(base_dir, "backups")
+                    os.makedirs(safety_dir, exist_ok=True)
+                    safety_file = os.path.join(
+                        safety_dir,
+                        f"pre_restore_safety_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.db"
+                    )
+                    s_src = sqlite3.connect(db_path, timeout=10.0)
+                    s_dst = sqlite3.connect(safety_file, timeout=10.0)
+                    try:
+                        with s_src:
+                            s_src.backup(s_dst)
+                    finally:
+                        s_dst.close()
+                        s_src.close()
+                except Exception as safe_err:
+                    print(f"[Restore] تحذير: تعذر أخذ نسخة أمان مسبقة: {safe_err}")
             
             # Close db session before overwrite
             try:

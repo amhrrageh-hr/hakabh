@@ -357,6 +357,33 @@
 
     <!-- البطاقة الرئيسية -->
     <div class="glass-panel rounded-[2.5rem] p-8 sm:p-10 max-w-lg w-full relative z-10 animate-slide-up" style="margin-top: auto; margin-bottom: auto;">
+        {% if sub.status == 'rejected' %}
+        <!-- شاشة إشعار رفض طلب الانضمام -->
+        <div class="text-center py-4">
+            <div style="width:92px;height:92px;margin:0 auto 1.5rem;border-radius:50%;background:rgba(239,68,68,0.16);border:2px solid rgba(248,113,113,0.55);display:flex;align-items:center;justify-content:center;font-size:2.6rem;">
+                🚫
+            </div>
+            <h1 class="text-2xl sm:text-3xl font-black text-white mb-3 leading-tight">
+                عذراً، لم يتم قبول طلب انضمامك
+            </h1>
+            <p class="text-sm text-emerald-100 opacity-85 mb-6 leading-relaxed">
+                مرحباً <strong>{{ sub.name }}</strong>، تم رفض طلب انضمامك في فئة <strong>{{ sub.category or '-' }}</strong> من قبل الإدارة.
+            </p>
+
+            <div style="background:rgba(127,29,29,0.45);border:1.5px solid rgba(248,113,113,0.45);border-radius:1.2rem;padding:1.25rem;text-align:right;margin-bottom:1.75rem;">
+                <div style="font-size:0.85rem;font-weight:800;color:#fca5a5;margin-bottom:6px;">📌 سبب الرفض:</div>
+                <div style="font-size:0.98rem;color:#ffffff;line-height:1.7;white-space:pre-line;">{{ sub.exclusion_reason or 'لم يتم قبول الطلب من قبل الإدارة.' }}</div>
+            </div>
+
+            <p class="text-xs text-emerald-100 opacity-75 mb-5">
+                عند الضغط على الزر أدناه سيتم حذف سجل هذا الطلب تلقائياً وإغلاق الجلسة، ويمكنك التسجيل مجدداً لاحقاً بعد معالجة السبب.
+            </p>
+
+            <button type="button" id="btn-ack-rejection" onclick="acknowledgeRejectionAndExit()" style="width:100%;padding:0.95rem 1.5rem;border-radius:1rem;background:linear-gradient(135deg,#dc2626,#b91c1c);color:#ffffff;font-weight:800;font-size:1rem;border:none;cursor:pointer;box-shadow:0 8px 20px rgba(220,38,38,0.35);">
+                فهمت — الخروج وحذف الطلب
+            </button>
+        </div>
+        {% else %}
 
         <!-- حلقة الانتظار -->
         <div class="pending-ring animate-float">
@@ -522,8 +549,30 @@
                 تسجيل الخروج
             </a>
         </div>
+        {% endif %}
     </div>
 
+    {% if sub.status == 'rejected' %}
+    <script>
+        async function acknowledgeRejectionAndExit() {
+            const btn = document.getElementById('btn-ack-rejection');
+            if (btn) {
+                btn.disabled = true;
+                btn.textContent = 'جاري إغلاق الطلب...';
+            }
+            try {
+                const res = await fetch('/api/subscriber/acknowledge-rejection', {
+                    method: 'POST',
+                    credentials: 'same-origin'
+                });
+                const data = await res.json();
+                window.location.href = (data && data.redirect) ? data.redirect : '/login';
+            } catch (e) {
+                window.location.href = '/login';
+            }
+        }
+    </script>
+    {% else %}
     <!-- إشعار القبول -->
     <div id="approval-toast" class="approval-toast">
         <div class="flex items-center gap-3">
@@ -632,6 +681,9 @@
                     if (data.status === 'accepted') {
                         clearInterval(pollingInterval);
                         showApprovalToast();
+                    } else if (data.status === 'rejected') {
+                        clearInterval(pollingInterval);
+                        window.location.reload();
                     }
                 }
             } catch (e) {
@@ -719,5 +771,6 @@
     </script>
     <!-- نظام تسجيل الخروج التلقائي عند عدم النشاط -->
     <script src="/static/js/auto-logout.js?v=2.2"></script>
+    {% endif %}
 </body>
 </html>

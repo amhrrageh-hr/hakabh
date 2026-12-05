@@ -43,6 +43,11 @@ class CapitalMixin:
         btn_reset_cat.setObjectName("SecondaryBtn")
         btn_reset_cat.clicked.connect(lambda: self.cap_filter_cat.setCurrentIndex(0))
         header_layout.addWidget(btn_reset_cat)
+        btn_refresh_cap = QPushButton("🔄 تحديث")
+        btn_refresh_cap.setObjectName("PrimaryBtn")
+        btn_refresh_cap.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_refresh_cap.clicked.connect(lambda: (self.refresh_capital_stats(), self.refresh_current_capital_tab()))
+        header_layout.addWidget(btn_refresh_cap)
         header_layout.addStretch()
         layout.addLayout(header_layout)
         
@@ -515,14 +520,29 @@ class CapitalMixin:
         stats_row = self.db.query(
             func.coalesce(func.sum(db_mod.Payment.amount), 0).label("generated_expected"),
             func.coalesce(func.sum(case((db_mod.Payment.due_date <= now_val, db_mod.Payment.amount), else_=0)), 0).label("due_so_far"),
-            func.coalesce(func.sum(case((db_mod.Payment.is_paid == True, db_mod.Payment.amount), else_=0)), 0).label("collected"),
+            func.coalesce(func.sum(case((db_mod.Payment.is_paid == True, db_mod.Payment.amount), else_=0)), 0).label("accepted_collected"),
             func.coalesce(func.sum(case(((db_mod.Payment.is_paid == False) & (db_mod.Payment.due_date <= now_val), db_mod.Payment.amount), else_=0)), 0).label("arrears"),
             func.coalesce(func.count(case(((db_mod.Payment.is_paid == False) & (db_mod.Payment.due_date <= now_val), 1), else_=None)), 0).label("arrears_count"),
         ).join(db_mod.Subscriber, db_mod.Subscriber.id == db_mod.Payment.subscriber_id).filter(*base_filter).first()
 
+        # احتساب جميع المبالغ المدفوعة فعلياً في الصندوق (بما فيها مدفوعات المستبعدين قبل استبعادهم)
+        all_paid_filter = [db_mod.Payment.is_paid == True]
+        if season_id and season_id != -1:
+            all_paid_filter.append(db_mod.Subscriber.season_id == season_id)
+        if sel_cat:
+            all_paid_filter.append(db_mod.Subscriber.category == sel_cat)
+        total_collected_all = float(
+            self.db.query(func.coalesce(func.sum(db_mod.Payment.amount), 0))
+            .join(db_mod.Subscriber, db_mod.Subscriber.id == db_mod.Payment.subscriber_id)
+            .filter(*all_paid_filter)
+            .scalar() or 0.0
+        )
+
         due_so_far = float(stats_row.due_so_far) if stats_row else 0.0
         generated_expected = float(stats_row.generated_expected) if stats_row else 0.0
-        total_collected = float(stats_row.collected) if stats_row else 0.0
+        accepted_collected = float(stats_row.accepted_collected) if stats_row else 0.0
+        total_collected = total_collected_all
+        excluded_collected = max(0.0, total_collected - accepted_collected)
         total_arrears = float(stats_row.arrears) if stats_row else 0.0
         arrears_count = int(stats_row.arrears_count) if stats_row else 0
 
@@ -548,6 +568,7 @@ class CapitalMixin:
 
         total_winner_payouts = 0.0
         pending_winners_count = 0
+        pending_winners_amount = 0.0
         for w in all_winners:
             sub = sub_by_num.get(w.subscriber_number)
             sub_cat = sub.category if sub else None
@@ -557,9 +578,16 @@ class CapitalMixin:
                 total_winner_payouts += float(w.payout_amount or 0.0)
             else:
                 pending_winners_count += 1
+                pending_winners_amount += self._compute_default_winner_payout(w, sub, cats_map.get(sub_cat))
 
         net_cash = total_collected - total_expenses - total_winner_payouts
-        collection_pct = (total_collected / due_so_far * 100.0) if due_so_far > 0 else 100.0
+        collection_pct = min(100.0, (accepted_collected / due_so_far * 100.0)) if due_so_far > 0 else 0.0
+        collected_sub_txt = f"نسبة تحصيل المستحق: {collection_pct:.1f}%"
+        if excluded_collected > 0.01:
+            collected_sub_txt += f" | مدفوعات مستبعدين: {excluded_collected:,.0f} ر.ي"
+        winners_sub_txt = f"بانتظار التسليم: {pending_winners_count}"
+        if pending_winners_amount > 0:
+            winners_sub_txt += f" ({pending_winners_amount:,.0f} ر.ي)"
 
         stats = [
             (
@@ -571,7 +599,7 @@ class CapitalMixin:
             (
                 "المبالغ المحصلة (الإيرادات)",
                 f"{total_collected:,.2f} ر.ي",
-                f"نسبة تحصيل المستحق: {collection_pct:.1f}%",
+                collected_sub_txt,
                 "#2e7d32",
             ),
             (
@@ -583,7 +611,7 @@ class CapitalMixin:
             (
                 "مستحقات الفائزين (المسلّمة)",
                 f"{total_winner_payouts:,.2f} ر.ي",
-                f"فائزون بانتظار التسليم: {pending_winners_count}",
+                winners_sub_txt,
                 "#8b5cf6",
             ),
             (
@@ -1179,6 +1207,10 @@ class CapitalMixin:
             return
 
         try:
+            exp_season_id = self._get_capital_season_id()
+            if not exp_season_id or exp_season_id == -1:
+                curr_s = db_mod.get_current_season(self.db)
+                exp_season_id = curr_s.id if curr_s else None
             new_exp = db_mod.Expense(
                 title=title,
                 amount=amount,
@@ -1186,7 +1218,7 @@ class CapitalMixin:
                 subscriber_category=sub_category,
                 note=note if note else None,
                 date=datetime.datetime.now(),
-                season_id=self._get_capital_season_id(),
+                season_id=exp_season_id,
             )
             self.db.add(new_exp)
             self.db.commit()
@@ -1379,7 +1411,10 @@ class CapitalMixin:
         if not w:
             return
 
-        sub = self.db.query(db_mod.Subscriber).filter(db_mod.Subscriber.subscriber_number == w.subscriber_number).first()
+        q_sub_w = self.db.query(db_mod.Subscriber).filter(db_mod.Subscriber.subscriber_number == w.subscriber_number)
+        if w.season_id:
+            q_sub_w = q_sub_w.filter(db_mod.Subscriber.season_id == w.season_id)
+        sub = q_sub_w.first()
         sub_name = sub.name if sub else w.subscriber_number
 
         if not current_status:
@@ -1436,11 +1471,16 @@ class CapitalMixin:
             sel_cat = self.cap_filter_cat.currentData() if hasattr(self, 'cap_filter_cat') else None
             search_txt = self.cap_search_winners.text().strip().lower() if hasattr(self, 'cap_search_winners') else ""
 
-            all_subs = self.db.query(db_mod.Subscriber).all()
+            q_subs_ex = self.db.query(db_mod.Subscriber)
+            q_cats_ex = self.db.query(db_mod.Category)
+            if season_id and season_id != -1:
+                q_subs_ex = q_subs_ex.filter(db_mod.Subscriber.season_id == season_id)
+                q_cats_ex = q_cats_ex.filter(db_mod.Category.season_id == season_id)
+            all_subs = q_subs_ex.all()
             sub_by_num = {s.subscriber_number: s for s in all_subs if s.subscriber_number}
             s_nums = self.db.query(db_mod.SubscriberNumber).all()
-            snum_map = {sn.number: sn.subscriber for sn in s_nums if sn.subscriber}
-            cats_map = {c.name: c for c in self.db.query(db_mod.Category).all()}
+            snum_map = {sn.number: sn.subscriber for sn in s_nums if sn.subscriber and (not season_id or season_id == -1 or sn.subscriber.season_id == season_id)}
+            cats_map = {c.name: c for c in q_cats_ex.all()}
 
             data = []
             for w in winners:

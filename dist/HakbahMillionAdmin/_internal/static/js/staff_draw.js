@@ -96,20 +96,24 @@
             const catParam = cat === 'الكل' ? '' : `&category=${encodeURIComponent(cat)}`;
 
             try {
-                // Fetch weekly candidates count
-                const [weeklyRes, incentiveRes, grandRes] = await Promise.all([
+                // Fetch candidates count for all 4 draws (including Excluded Draw)
+                const [weeklyRes, incentiveRes, grandRes, excludedRes] = await Promise.all([
                     fetch(`/api/v1/draw/candidates?draw_type=${encodeURIComponent('القرعة الاسبوعية')}${catParam}`),
                     fetch(`/api/v1/draw/candidates?draw_type=${encodeURIComponent('الجائزة التحفيزية')}${catParam}`),
-                    fetch(`/api/v1/draw/candidates?draw_type=${encodeURIComponent('الجائزة الكبرى')}${catParam}`)
+                    fetch(`/api/v1/draw/candidates?draw_type=${encodeURIComponent('الجائزة الكبرى')}${catParam}`),
+                    fetch(`/api/v1/draw/candidates?draw_type=${encodeURIComponent('قرعة المستبعدين')}${catParam}`)
                 ]);
 
                 const weeklyList = weeklyRes.ok ? await weeklyRes.json() : [];
                 const incentiveList = incentiveRes.ok ? await incentiveRes.json() : [];
                 const grandList = grandRes.ok ? await grandRes.json() : [];
+                const excludedList = excludedRes.ok ? await excludedRes.json() : [];
 
                 document.getElementById('card-weekly-count').textContent = weeklyList.length;
                 document.getElementById('card-incentive-count').textContent = incentiveList.length;
                 document.getElementById('card-grand-count').textContent = grandList.length;
+                const exCountEl = document.getElementById('card-excluded-count');
+                if (exCountEl) exCountEl.textContent = excludedList.length;
             } catch (e) {
                 console.error("Update draw card counts error:", e);
             }
@@ -211,6 +215,30 @@
                     openGrandPeriodModal(periodsCount, weeksCount);
                     return;
                 }
+            }
+
+            if (drawType === 'قرعة المستبعدين') {
+                // عرض تقرير المستبعدين الداخلين في السحب في الجدول وفي رسالة التأكيد قبل دوران العجلة
+                const badgeEl = document.getElementById('count-cand-badge');
+                if (badgeEl) badgeEl.textContent = drawState.currentCandidates.length;
+                renderCandidatesTable(drawState.currentCandidates);
+
+                const previewLines = drawState.currentCandidates.slice(0, 10).map(
+                    c => `• #${c.number} — ${c.name} (${c.category}) | مدفوع: ${Number(c.total_paid || 0).toLocaleString('en-US')} ر.ي`
+                ).join('\n');
+                const moreTxt = drawState.currentCandidates.length > 10
+                    ? `\n... و (${drawState.currentCandidates.length - 10}) مستبعدين آخرين`
+                    : '';
+
+                if (!confirm(
+                    `⚖️ تقرير المستبعدين الداخلين في قرعة المستبعدين (${drawState.currentCandidates.length} مستبعد):\n\n` +
+                    `${previewLines}${moreTxt}\n\n` +
+                    `هل تريد تدوير العجلة الآن واختيار مستبعد واحد عشوائياً؟`
+                )) {
+                    return;
+                }
+                startDrawAnimation(drawType, 1);
+                return;
             }
 
             if (!confirm(`هل أنت متأكد من بدء '${drawType}' الآن؟\nعدد المؤهلين: ${drawState.currentCandidates.length} مشترك.`)) {
@@ -535,8 +563,178 @@
             ctx.restore();
         }
 
+        let _webDrawFlow = {
+            drawType: '',
+            period: 1,
+            categories: [],
+            currentIndex: 0,
+            allWinners: []
+        };
+
         async function startDrawAnimation(drawType, period = 1) {
             const overlay = document.getElementById('draw-modal-overlay');
+            const modalTitle = document.getElementById('draw-modal-title');
+            const reportStage = document.getElementById('draw-report-stage');
+            const wheelStage = document.getElementById('draw-wheel-stage');
+            const finalStage = document.getElementById('draw-final-stage');
+            const modalFooter = document.getElementById('draw-modal-footer');
+            const closeBtn = document.getElementById('btn-close-draw-modal');
+
+            overlay.style.display = 'flex';
+            modalTitle.textContent = `📋 تجهيز تقرير السحب: ${drawType}`;
+            if (reportStage) {
+                reportStage.style.display = 'block';
+                reportStage.innerHTML = '<p style="text-align:center;color:#a7f3d0;padding:30px 0;">⏳ جاري تجهيز تقارير الفئات والمجموعات...</p>';
+            }
+            if (wheelStage) wheelStage.style.display = 'none';
+            if (finalStage) finalStage.style.display = 'none';
+            if (modalFooter) modalFooter.style.display = 'none';
+            if (closeBtn) closeBtn.style.display = 'block';
+
+            try {
+                const selectedCat = drawState.selectedCategory === 'الكل' ? '' : (drawState.selectedCategory || '');
+                const qs = new URLSearchParams({ draw_type: drawType, period: String(period || 1) });
+                if (selectedCat) qs.set('category', selectedCat);
+
+                const res = await fetch(`/api/v1/draw/pre-report?${qs.toString()}`);
+                const data = await res.json();
+                if (!res.ok) {
+                    overlay.style.display = 'none';
+                    showDrawAlert(data.detail || 'تعذر تجهيز تقرير السحب', 'danger');
+                    return;
+                }
+
+                const cats = data.categories || [];
+                if (cats.length === 0) {
+                    overlay.style.display = 'none';
+                    showDrawAlert(`لا توجد فئات أو مجموعات متاحة لإجراء '${drawType}' حالياً.`, 'info');
+                    return;
+                }
+
+                _webDrawFlow = {
+                    drawType: drawType,
+                    period: period || 1,
+                    categories: cats,
+                    currentIndex: 0,
+                    allWinners: []
+                };
+
+                renderDrawReportStep();
+            } catch (err) {
+                overlay.style.display = 'none';
+                showDrawAlert('حدث خطأ في الاتصال أثناء تجهيز تقرير السحب.', 'danger');
+            }
+        }
+
+        function renderDrawReportStep() {
+            const reportStage = document.getElementById('draw-report-stage');
+            const wheelStage = document.getElementById('draw-wheel-stage');
+            const finalStage = document.getElementById('draw-final-stage');
+            const modalTitle = document.getElementById('draw-modal-title');
+            const modalFooter = document.getElementById('draw-modal-footer');
+            const printCertBtn = document.getElementById('btn-draw-print-cert');
+            const nextBtn = document.getElementById('btn-draw-next-step');
+            const closeBtn = document.getElementById('btn-close-draw-modal');
+
+            const idx = _webDrawFlow.currentIndex;
+            const total = _webDrawFlow.categories.length;
+            const cat = _webDrawFlow.categories[idx];
+            if (!cat) {
+                renderDrawFinalSummary();
+                return;
+            }
+
+            if (reportStage) reportStage.style.display = 'block';
+            if (wheelStage) wheelStage.style.display = 'none';
+            if (finalStage) finalStage.style.display = 'none';
+            if (closeBtn) closeBtn.style.display = 'block';
+            if (modalFooter) modalFooter.style.display = 'flex';
+            if (printCertBtn) printCertBtn.style.display = 'none';
+
+            const periodSuffix = (_webDrawFlow.drawType === 'الجائزة الكبرى' && _webDrawFlow.period > 1)
+                ? ` — الفترة ${_webDrawFlow.period}` : '';
+            modalTitle.textContent = `📋 تقرير ما قبل السحب (${idx + 1} / ${total}): ${cat.category_name}${periodSuffix}`;
+
+            const qual = cat.qualified || [];
+            const prev = cat.previous_winners || [];
+            const excl = cat.excluded || [];
+            const winnersCount = cat.winners_per_category || 1;
+            const isExcludedDraw = _webDrawFlow.drawType === 'قرعة المستبعدين';
+
+            const qualHtml = qual.length > 0
+                ? qual.map(s => `<span style="display:inline-block;background:rgba(16,185,129,0.2);border:1px solid #10b981;color:#a7f3d0;border-radius:8px;padding:4px 10px;margin:3px;font-size:0.82rem;font-weight:700;">${_escHtml(s.number)} — ${_escHtml(s.name)}${isExcludedDraw ? ` (${Number(s.paid_amount || 0).toLocaleString()} ر.ي)` : ''}</span>`).join('')
+                : '<p style="color:#94a3b8;font-size:0.85rem;margin:6px 0;">لا يوجد مشتركون مؤهلون في هذه الفئة/المجموعة.</p>';
+
+            const prevHtml = prev.length > 0
+                ? prev.map(s => `<div style="font-size:0.82rem;color:#fde68a;padding:3px 0;border-bottom:1px dashed rgba(255,255,255,0.08);">🏆 <strong>${_escHtml(s.number)}</strong> — ${_escHtml(s.name)} <span style="color:#cbd5e1;">(${_escHtml(s.won_info)})</span></div>`).join('')
+                : '<p style="color:#94a3b8;font-size:0.82rem;margin:4px 0;">لا يوجد فائزون سابقون.</p>';
+
+            const exclHtml = excl.length > 0
+                ? excl.map(s => `<div style="font-size:0.82rem;color:#fca5a5;padding:3px 0;border-bottom:1px dashed rgba(255,255,255,0.08);">❌ <strong>${_escHtml(s.number)}</strong> — ${_escHtml(s.name)} <span style="color:#cbd5e1;">(${_escHtml(s.reason)})</span></div>`).join('')
+                : '<p style="color:#94a3b8;font-size:0.82rem;margin:4px 0;">لا يوجد مستبعدون.</p>';
+
+            reportStage.innerHTML = `
+                <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
+                    <div style="font-size:0.95rem;font-weight:800;color:#fde047;">
+                        🎯 ${_escHtml(_webDrawFlow.drawType)} — ${_escHtml(cat.category_name)}
+                        <span style="font-size:0.8rem;color:#a7f3d0;margin-right:8px;">(عدد الفائزين المطلوب: ${winnersCount})</span>
+                    </div>
+                    <button type="button" onclick="printCurrentCategoryPreReport()" style="background:rgba(255,255,255,0.12);color:#fde047;border:1px solid rgba(250,204,21,0.4);border-radius:8px;padding:5px 12px;font-size:0.8rem;font-weight:700;cursor:pointer;">🖨️ طباعة التقرير</button>
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px;text-align:center;">
+                    <div style="background:rgba(16,185,129,0.16);border:1px solid #10b981;border-radius:10px;padding:10px;">
+                        <div style="font-size:1.35rem;font-weight:900;color:#4ade80;">${qual.length}</div>
+                        <div style="font-size:0.78rem;color:#a7f3d0;">مؤهلون للسحب</div>
+                    </div>
+                    <div style="background:rgba(245,158,11,0.16);border:1px solid #f59e0b;border-radius:10px;padding:10px;">
+                        <div style="font-size:1.35rem;font-weight:900;color:#fbbf24;">${prev.length}</div>
+                        <div style="font-size:0.78rem;color:#fde68a;">فائزون سابقاً</div>
+                    </div>
+                    <div style="background:rgba(239,68,68,0.16);border:1px solid #ef4444;border-radius:10px;padding:10px;">
+                        <div style="font-size:1.35rem;font-weight:900;color:#f87171;">${excl.length}</div>
+                        <div style="font-size:0.78rem;color:#fca5a5;">خارج القرعة</div>
+                    </div>
+                </div>
+                <div style="background:rgba(0,0,0,0.28);border:1px solid rgba(16,185,129,0.35);border-radius:12px;padding:10px 12px;margin-bottom:10px;max-height:140px;overflow-y:auto;">
+                    <div style="font-size:0.85rem;font-weight:800;color:#4ade80;margin-bottom:6px;">✅ المؤهلون للدخول في العجلة (${qual.length}):</div>
+                    <div>${qualHtml}</div>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                    <div style="background:rgba(0,0,0,0.25);border:1px solid rgba(245,158,11,0.3);border-radius:12px;padding:10px 12px;max-height:130px;overflow-y:auto;">
+                        <div style="font-size:0.82rem;font-weight:800;color:#fbbf24;margin-bottom:4px;">🏆 الفائزون سابقاً (${prev.length}):</div>
+                        ${prevHtml}
+                    </div>
+                    <div style="background:rgba(0,0,0,0.25);border:1px solid rgba(239,68,68,0.3);border-radius:12px;padding:10px 12px;max-height:130px;overflow-y:auto;">
+                        <div style="font-size:0.82rem;font-weight:800;color:#f87171;margin-bottom:4px;">🚫 الخارجون من القرعة (${excl.length}):</div>
+                        ${exclHtml}
+                    </div>
+                </div>
+            `;
+
+            if (nextBtn) {
+                nextBtn.style.display = 'inline-flex';
+                if (qual.length > 0) {
+                    nextBtn.textContent = `🎡 بدء السحب لـ (${cat.category_name})`;
+                    nextBtn.onclick = () => spinWheelForCurrentCategory();
+                } else if (idx + 1 < total) {
+                    nextBtn.textContent = '⏭️ لا يوجد مؤهلون — الفئة/المجموعة التالية';
+                    nextBtn.onclick = () => advanceDrawFlowStep();
+                } else {
+                    nextBtn.textContent = '📋 عرض التقرير النهائي';
+                    nextBtn.onclick = () => renderDrawFinalSummary();
+                }
+            }
+        }
+
+        async function spinWheelForCurrentCategory() {
+            const idx = _webDrawFlow.currentIndex;
+            const total = _webDrawFlow.categories.length;
+            const cat = _webDrawFlow.categories[idx];
+            if (!cat) return;
+
+            const reportStage = document.getElementById('draw-report-stage');
+            const wheelStage = document.getElementById('draw-wheel-stage');
+            const finalStage = document.getElementById('draw-final-stage');
             const modalTitle = document.getElementById('draw-modal-title');
             const rollerNum = document.getElementById('roller-number');
             const rollerName = document.getElementById('roller-name');
@@ -545,40 +743,42 @@
             const resultCard = document.getElementById('winner-result-card');
             const modalFooter = document.getElementById('draw-modal-footer');
             const closeBtn = document.getElementById('btn-close-draw-modal');
+            const printCertBtn = document.getElementById('btn-draw-print-cert');
+            const nextBtn = document.getElementById('btn-draw-next-step');
 
-            overlay.style.display = 'flex';
-            modalTitle.textContent = `🎡 جاري السحب على: ${drawType}`;
-            statusText.textContent = 'يتم الآن تدوير عجلة هكبة المليون لاختيار الفائز...';
+            if (reportStage) reportStage.style.display = 'none';
+            if (finalStage) finalStage.style.display = 'none';
+            if (wheelStage) wheelStage.style.display = 'block';
+            modalTitle.textContent = `🎡 السحب (${idx + 1}/${total}): ${_webDrawFlow.drawType} — ${cat.category_name}`;
+            statusText.textContent = `يتم الآن تدوير العجلة لاختيار الفائز في (${cat.category_name})...`;
             statusText.style.color = '#a7f3d0';
             resultCard.style.display = 'none';
             resultCard.innerHTML = '';
             modalFooter.style.display = 'none';
             closeBtn.style.display = 'none';
 
-            // تعبئة العجلة بأرقام المؤهلين فقط
-            const candNums = (drawState.currentCandidates || []).map(c => String(c.number || '').trim()).filter(Boolean);
+            // تعبئة العجلة بأرقام مؤهلي هذه الفئة/المجموعة فقط
+            const catCandidates = cat.qualified || [];
+            const candNums = catCandidates.map(c => String(c.number || '').trim()).filter(Boolean);
             if (candNums.length > 0) {
                 setWheelSegments(candNums);
             }
             drawLuxuryPrizeWheel(currentWheelRotationDeg, 0, -1);
 
             try {
-                const selectedCat = drawState.selectedCategory === 'الكل' ? null : drawState.selectedCategory;
                 const res = await fetch('/api/v1/draw/perform', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
                     body: JSON.stringify({
-                        draw_type: drawType,
-                        category: selectedCat,
-                        period: period
+                        draw_type: _webDrawFlow.drawType,
+                        category: cat.category_name,
+                        period: _webDrawFlow.period
                     })
                 });
-
                 const data = await res.json();
-
                 if (!res.ok) {
-                    overlay.style.display = 'none';
-                    showDrawAlert(data.detail || 'تعذر إجراء السحب', 'danger');
+                    showDrawAlert(data.detail || 'تعذر إجراء السحب لهذه الفئة', 'danger');
+                    renderDrawReportStep();
                     return;
                 }
 
@@ -586,8 +786,8 @@
                 if (winners.length > 0) {
                     const firstW = winners[0];
                     drawState.lastPerformedWinner = firstW;
+                    _webDrawFlow.allWinners.push(...winners);
 
-                    // التأكد من وجود رقم الفائز ضمن قطاعات العجلة وتوجيهها بدقة نحوه
                     const winNumStr = String(firstW.subscriber_number || '').trim();
                     if (winNumStr && !WHEEL_SEGMENTS.includes(winNumStr)) {
                         setWheelSegments([...WHEEL_SEGMENTS.filter(x => x !== '---'), winNumStr]);
@@ -597,8 +797,8 @@
                     const targetMod = (-(winSegIdx - 0.5) * segDeg % 360 + 360) % 360;
                     const startDeg = currentWheelRotationDeg % 360;
                     const delta = (targetMod - startDeg + 360) % 360;
-                    const totalTargetDeg = startDeg + 360 * 7 + delta;
-                    const spinDurationMs = 4400;
+                    const totalTargetDeg = startDeg + 360 * 6 + delta;
+                    const spinDurationMs = 4000;
                     const t0 = performance.now();
                     let lastTickSeg = -1;
 
@@ -615,10 +815,10 @@
                                 lastTickSeg = segUnderPtr;
                                 ptrDeflect = -14 * Math.min(1, (1 - eased) * 2.4 + 0.18);
                                 const shownNum = WHEEL_SEGMENTS[segUnderPtr];
-                                const matchedCand = (drawState.currentCandidates || []).find(c => String(c.number || '').trim() === shownNum);
+                                const matchedCand = catCandidates.find(c => String(c.number || '').trim() === shownNum);
                                 rollerNum.textContent = shownNum;
                                 rollerName.textContent = matchedCand ? matchedCand.name : `رقم المشترك: ${shownNum}`;
-                                rollerCat.textContent = matchedCand ? `الفئة: ${matchedCand.category}` : `الفئة: ${firstW.category || '-'}`;
+                                rollerCat.textContent = `الفئة/المجموعة: ${cat.category_name}`;
                             }
 
                             drawLuxuryPrizeWheel(curDeg, ptrDeflect, p >= 1 ? winSegIdx : -1);
@@ -631,26 +831,25 @@
                         requestAnimationFrame(stepFrame);
                     });
 
-                    rollerNum.textContent = firstW.subscriber_number;
-                    rollerName.textContent = `رقم المشترك: ${firstW.subscriber_number}`;
-                    rollerCat.textContent = `الفئة: ${firstW.category}`;
-                    statusText.textContent = '🎉 مبروك! تم اختيار الفائز وحفظ النتيجة بقاعدة البيانات.';
+                    rollerNum.textContent = winners.map(w => w.subscriber_number).join(' ، ');
+                    rollerName.textContent = winners.map(w => w.subscriber_name).join(' ، ');
+                    rollerCat.textContent = `الفئة/المجموعة: ${cat.category_name}`;
+                    statusText.textContent = `🎉 مبروك! تم اختيار ${winners.length} فائز(ين) لـ (${cat.category_name}) وحفظ النتيجة.`;
                     statusText.style.color = '#4ade80';
 
-                    // Confetti Fanfare
                     triggerConfetti();
 
-                    // Render Celebration Card inside Modal
                     resultCard.innerHTML = `
-                        <div style="background: rgba(16, 185, 129, 0.12); border: 1px solid #10b981; border-radius: 12px; padding: 14px; text-align: right; margin-top: 10px;">
+                        <div style="background: rgba(16, 185, 129, 0.14); border: 1px solid #10b981; border-radius: 12px; padding: 14px; text-align: right; margin-top: 10px;">
                             <div style="color: #facc15; font-size: 1.05rem; font-weight: 800; margin-bottom: 8px; text-align: center;">
-                                🏆 بطاقة الفائز الرسمية
+                                🏆 فائزو (${_escHtml(cat.category_name)})
                             </div>
                             ${winners.map(w => `
-                                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 0.84rem; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 6px; margin-bottom: 6px;">
-                                    <div><span style="color: #94a3b8;">رقم المشترك:</span> <strong style="color: #4ade80;">${w.subscriber_number}</strong></div>
-                                    <div><span style="color: #94a3b8;">الفئة المالية:</span> <span>${w.category}</span></div>
-                                    <div><span style="color: #94a3b8;">نوع السحب:</span> <span style="color: #facc15;">${w.draw_name}</span></div>
+                                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 0.85rem; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 6px; margin-bottom: 6px;">
+                                    <div><span style="color: #94a3b8;">الاسم:</span> <strong style="color: #f8fafc;">${_escHtml(w.subscriber_name)}</strong></div>
+                                    <div><span style="color: #94a3b8;">رقم المشترك:</span> <strong style="color: #4ade80;">${_escHtml(w.subscriber_number)}</strong></div>
+                                    <div><span style="color: #94a3b8;">الفئة/المجموعة:</span> <span>${_escHtml(w.category)}</span></div>
+                                    <div><span style="color: #94a3b8;">نوع السحب:</span> <span style="color: #facc15;">${_escHtml(w.draw_name)}</span></div>
                                 </div>
                             `).join('')}
                         </div>
@@ -658,14 +857,124 @@
                     resultCard.style.display = 'block';
                     modalFooter.style.display = 'flex';
                     closeBtn.style.display = 'block';
+                    if (printCertBtn) printCertBtn.style.display = 'inline-flex';
+                    if (nextBtn) {
+                        nextBtn.style.display = 'inline-flex';
+                        if (idx + 1 < total) {
+                            nextBtn.textContent = `➡️ الفئة/المجموعة التالية (${idx + 2}/${total})`;
+                            nextBtn.onclick = () => advanceDrawFlowStep();
+                        } else {
+                            nextBtn.textContent = '📋 عرض التقرير النهائي للفائزين';
+                            nextBtn.onclick = () => renderDrawFinalSummary();
+                        }
+                    }
 
-                    // Update main screen counts & statistics
                     loadAllDrawStats(false);
                 }
             } catch (err) {
-                overlay.style.display = 'none';
-                showDrawAlert("حدث خطأ في الاتصال أثناء إجراء السحب.", "danger");
+                showDrawAlert('حدث خطأ في الاتصال أثناء إجراء السحب.', 'danger');
+                renderDrawReportStep();
             }
+        }
+
+        function advanceDrawFlowStep() {
+            _webDrawFlow.currentIndex += 1;
+            if (_webDrawFlow.currentIndex < _webDrawFlow.categories.length) {
+                renderDrawReportStep();
+            } else {
+                renderDrawFinalSummary();
+            }
+        }
+
+        function renderDrawFinalSummary() {
+            const reportStage = document.getElementById('draw-report-stage');
+            const wheelStage = document.getElementById('draw-wheel-stage');
+            const finalStage = document.getElementById('draw-final-stage');
+            const modalTitle = document.getElementById('draw-modal-title');
+            const modalFooter = document.getElementById('draw-modal-footer');
+            const printCertBtn = document.getElementById('btn-draw-print-cert');
+            const nextBtn = document.getElementById('btn-draw-next-step');
+            const closeBtn = document.getElementById('btn-close-draw-modal');
+
+            if (reportStage) reportStage.style.display = 'none';
+            if (wheelStage) wheelStage.style.display = 'none';
+            if (finalStage) finalStage.style.display = 'block';
+            if (modalFooter) modalFooter.style.display = 'flex';
+            if (closeBtn) closeBtn.style.display = 'block';
+            if (printCertBtn) printCertBtn.style.display = _webDrawFlow.allWinners.length > 0 ? 'inline-flex' : 'none';
+            if (nextBtn) nextBtn.style.display = 'none';
+
+            modalTitle.textContent = `🏆 التقرير النهائي للفائزين — ${_webDrawFlow.drawType}`;
+
+            const winners = _webDrawFlow.allWinners || [];
+            if (winners.length === 0) {
+                finalStage.innerHTML = '<p style="text-align:center;color:#cbd5e1;padding:30px 0;">لم يتم اختيار أي فائزين في هذه الجولة.</p>';
+                return;
+            }
+
+            finalStage.innerHTML = `
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+                    <div style="color:#4ade80;font-weight:800;font-size:0.95rem;">إجمالي الفائزين في هذا السحب: ${winners.length}</div>
+                    <button type="button" onclick="printFinalDrawReport()" style="background:rgba(255,255,255,0.12);color:#fde047;border:1px solid rgba(250,204,21,0.4);border-radius:8px;padding:6px 14px;font-size:0.82rem;font-weight:700;cursor:pointer;">🖨️ طباعة التقرير النهائي</button>
+                </div>
+                <table style="width:100%;border-collapse:collapse;font-size:0.86rem;background:rgba(0,0,0,0.25);border-radius:10px;overflow:hidden;">
+                    <thead>
+                        <tr style="background:rgba(250,204,21,0.16);color:#fde047;">
+                            <th style="padding:8px 10px;">الفئة / المجموعة</th>
+                            <th style="padding:8px 10px;">رقم المشترك</th>
+                            <th style="padding:8px 10px;">الاسم</th>
+                            <th style="padding:8px 10px;">نوع السحب</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${winners.map(w => `
+                            <tr style="border-bottom:1px solid rgba(255,255,255,0.08);">
+                                <td style="padding:8px 10px;color:#a7f3d0;font-weight:700;">${_escHtml(w.category)}</td>
+                                <td style="padding:8px 10px;color:#4ade80;font-weight:800;">${_escHtml(w.subscriber_number)}</td>
+                                <td style="padding:8px 10px;color:#f8fafc;">${_escHtml(w.subscriber_name)}</td>
+                                <td style="padding:8px 10px;color:#fde68a;">${_escHtml(w.draw_name)}</td>
+                            </tr>
+                        `).join('')}
+                    </tbody>
+                </table>
+            `;
+        }
+
+        function printCurrentCategoryPreReport() {
+            const cat = _webDrawFlow.categories[_webDrawFlow.currentIndex];
+            if (!cat) return;
+            const w = window.open('', '', 'width=820,height=650');
+            if (!w) return;
+            w.document.write(`
+                <html lang="ar" dir="rtl"><head><title>تقرير ما قبل السحب - ${_escHtml(cat.category_name)}</title>
+                <style>body{font-family:Tajawal,Arial,sans-serif;padding:24px;color:#0f172a;} h2{color:#065f46;} .sec{margin-top:16px;border:1px solid #cbd5e1;border-radius:10px;padding:12px;} li{margin:4px 0;}</style>
+                </head><body>
+                <h2>تقرير ما قبل السحب — ${_escHtml(_webDrawFlow.drawType)}</h2>
+                <p><strong>الفئة / المجموعة:</strong> ${_escHtml(cat.category_name)} | <strong>المؤهلون:</strong> ${(cat.qualified || []).length} | <strong>فازوا سابقاً:</strong> ${(cat.previous_winners || []).length} | <strong>خارج القرعة:</strong> ${(cat.excluded || []).length}</p>
+                <div class="sec"><h3>✅ المؤهلون للسحب</h3><ul>${(cat.qualified || []).map(s => `<li>${_escHtml(s.number)} — ${_escHtml(s.name)}</li>`).join('') || '<li>لا يوجد</li>'}</ul></div>
+                <div class="sec"><h3>🏆 الفائزون سابقاً</h3><ul>${(cat.previous_winners || []).map(s => `<li>${_escHtml(s.number)} — ${_escHtml(s.name)} (${_escHtml(s.won_info)})</li>`).join('') || '<li>لا يوجد</li>'}</ul></div>
+                <div class="sec"><h3>🚫 الخارجون من القرعة</h3><ul>${(cat.excluded || []).map(s => `<li>${_escHtml(s.number)} — ${_escHtml(s.name)} (${_escHtml(s.reason)})</li>`).join('') || '<li>لا يوجد</li>'}</ul></div>
+                <script>window.print();</script></body></html>
+            `);
+            w.document.close();
+        }
+
+        function printFinalDrawReport() {
+            const winners = _webDrawFlow.allWinners || [];
+            if (!winners.length) return;
+            const w = window.open('', '', 'width=820,height=600');
+            if (!w) return;
+            w.document.write(`
+                <html lang="ar" dir="rtl"><head><title>التقرير النهائي للفائزين</title>
+                <style>body{font-family:Tajawal,Arial,sans-serif;padding:24px;color:#0f172a;} table{width:100%;border-collapse:collapse;margin-top:14px;} th,td{border:1px solid #cbd5e1;padding:8px 10px;text-align:right;} th{background:#f1f5f9;}</style>
+                </head><body>
+                <h2>🏆 التقرير النهائي للفائزين — ${_escHtml(_webDrawFlow.drawType)}</h2>
+                <table><thead><tr><th>الفئة / المجموعة</th><th>رقم المشترك</th><th>الاسم</th><th>نوع السحب</th><th>التاريخ</th></tr></thead><tbody>
+                ${winners.map(x => `<tr><td>${_escHtml(x.category)}</td><td>${_escHtml(x.subscriber_number)}</td><td>${_escHtml(x.subscriber_name)}</td><td>${_escHtml(x.draw_name)}</td><td>${_escHtml(x.draw_date || '')}</td></tr>`).join('')}
+                </tbody></table>
+                <script>window.print();</script></body></html>
+            `);
+            w.document.close();
         }
 
         function closeDrawModal() {
@@ -1566,9 +1875,53 @@
         }
 
 
-        // ── Visitors Stats Functions ──
-        function loadVisitorsStats() {
-            fetch('/api/stats/visitors')
+        // ── Visitors Stats & Registration Toggle Functions ──
+        function _escHtml(v) {
+            return String(v ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        let _onlineSubscribersCache = [];
+        let _onlineModalTimer = null;
+        let _visitingSearchTimer = null;
+
+        async function toggleWebRegistration() {
+            const btn = document.getElementById('btn-toggle-reg-web');
+            const txt = document.getElementById('reg-web-text');
+            const icon = document.getElementById('reg-web-icon');
+            if (!btn) return;
+            const currentlyOpen = txt && txt.textContent.includes('مفتوح');
+            const confirmMsg = currentlyOpen
+                ? 'هل تريد إغلاق التسجيل العام للمشتركين في الموقع؟'
+                : 'هل تريد فتح التسجيل العام للمشتركين في الموقع؟';
+            if (!confirm(confirmMsg)) return;
+            btn.disabled = true;
+            try {
+                const res = await fetch('/api/admin/toggle-registration', { method: 'POST' });
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    const isOpen = !!data.registration_open;
+                    if (icon) icon.textContent = isOpen ? '🔓' : '🔒';
+                    if (txt) txt.textContent = isOpen ? 'التسجيل مفتوح' : 'التسجيل مغلق';
+                    btn.classList.toggle('is-open', isOpen);
+                    btn.classList.toggle('is-closed', !isOpen);
+                } else {
+                    alert(data.error || 'تعذر تحديث حالة التسجيل');
+                }
+            } catch (e) {
+                alert('حدث خطأ في الاتصال بالخادم');
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        function loadVisitorsStats(force = false) {
+            if (!force && document.hidden) return;
+            fetch('/api/stats/visitors?period=10m&scope=season')
                 .then(r => r.ok ? r.json() : null)
                 .then(data => {
                     if (!data) return;
@@ -1576,72 +1929,241 @@
                     const visitsEl = document.getElementById('stat-total-visits');
                     const visitingEl = document.getElementById('stat-visiting-subs');
                     const todayEl = document.getElementById('stat-today-visits');
+                    const scopeLbl = document.getElementById('stat-visits-scope-label');
                     if (onlineEl) onlineEl.textContent = data.online_count ?? '—';
-                    if (visitsEl) visitsEl.textContent = (data.total_subscriber_visits || 0) + (data.total_site_visits || 0);
+                    if (visitsEl) {
+                        const combined = (data.combined_total_visits !== undefined)
+                            ? data.combined_total_visits
+                            : ((data.total_subscriber_visits || 0) + (data.anonymous_site_visits || 0));
+                        visitsEl.textContent = combined;
+                    }
                     if (visitingEl) visitingEl.textContent = data.visiting_subscribers_count ?? '—';
                     if (todayEl) todayEl.textContent = data.today_site_visits ?? '—';
+                    if (scopeLbl && data.season_name) {
+                        scopeLbl.textContent = `مشتركو ${data.season_name} + الزوار`;
+                    }
                 })
                 .catch(() => {});
         }
 
-        function loadOnlineSubscribers() {
+        function openOnlineSubscribersModal() {
             const modal = document.getElementById('online-subs-modal');
             if (!modal) return;
             modal.style.display = 'flex';
-            const wrap = document.getElementById('online-subs-table-wrap');
-            if (wrap) wrap.innerHTML = '<p style="text-align:center;color:#94a3b8;padding:30px 0;">جاري التحميل...</p>';
+            loadOnlineSubscribers();
+            if (_onlineModalTimer) clearInterval(_onlineModalTimer);
+            _onlineModalTimer = setInterval(() => {
+                if (!document.hidden && modal.style.display === 'flex') {
+                    loadOnlineSubscribers(true);
+                }
+            }, 30000);
+        }
 
-            fetch('/api/stats/visitors')
+        function closeOnlineSubscribersModal() {
+            const modal = document.getElementById('online-subs-modal');
+            if (modal) modal.style.display = 'none';
+            if (_onlineModalTimer) {
+                clearInterval(_onlineModalTimer);
+                _onlineModalTimer = null;
+            }
+        }
+
+        function loadOnlineSubscribers(silent = false) {
+            const modal = document.getElementById('online-subs-modal');
+            if (!modal) return;
+            if (modal.style.display !== 'flex') modal.style.display = 'flex';
+            const wrap = document.getElementById('online-subs-table-wrap');
+            if (wrap && !silent) {
+                wrap.innerHTML = '<p style="text-align:center;color:#94a3b8;padding:30px 0;">جاري التحميل...</p>';
+            }
+
+            const period = (document.getElementById('online-period-filter') || {}).value || '10m';
+            const scope = (document.getElementById('online-scope-filter') || {}).value || 'season';
+
+            fetch(`/api/stats/visitors?period=${encodeURIComponent(period)}&scope=${encodeURIComponent(scope)}`)
                 .then(r => r.ok ? r.json() : null)
                 .then(data => {
                     if (!data || !wrap) return;
-                    const list = data.online_subscribers || [];
-                    if (list.length === 0) {
-                        wrap.innerHTML = '<div style="text-align:center;padding:50px 0;"><div style="font-size:3rem;margin-bottom:12px;">😴</div><p style="color:#94a3b8;font-size:1rem;">لا يوجد مشتركون متصلون في هذه اللحظة</p></div>';
-                        return;
+                    _onlineSubscribersCache = data.online_subscribers || [];
+
+                    // تعبئة قائمة الفئات المتاحة مع الحفاظ على الاختيار الحالي
+                    const catSel = document.getElementById('online-category-filter');
+                    if (catSel) {
+                        const prev = catSel.value;
+                        const cats = Array.from(new Set(_onlineSubscribersCache.map(s => s.category).filter(Boolean)));
+                        catSel.innerHTML = '<option value="">كل الفئات</option>' +
+                            cats.map(c => `<option value="${_escHtml(c)}">${_escHtml(c)}</option>`).join('');
+                        if (prev && cats.includes(prev)) catSel.value = prev;
                     }
-                    let html = '<table style="width:100%;border-collapse:collapse;font-size:0.9rem;text-align:right;">';
-                    html += '<thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0;">';
-                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الاسم</th>';
-                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">رقم الحساب</th>';
-                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">رقم الهاتف</th>';
-                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الفئة</th>';
-                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">آخر نشاط</th>';
-                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الزيارات</th>';
-                    html += '</tr></thead><tbody>';
-                    list.forEach((s, i) => {
-                        const bg = i % 2 === 0 ? '#fff' : '#f8fafc';
-                        const timeStr = s.minutes_ago === 0 ? '<span style="color:#059669;font-weight:700;">الآن 🟢</span>' :
-                            `<span style="color:#0284c7;">منذ ${s.minutes_ago} د</span>`;
-                        html += `<tr style="background:${bg};border-bottom:1px solid #f1f5f9;">`;
-                        html += `<td style="padding:10px 12px;font-weight:700;color:#1e293b;">🟢 ${s.name}</td>`;
-                        html += `<td style="padding:10px 12px;color:#475569;">${s.subscriber_number || '—'}</td>`;
-                        html += `<td style="padding:10px 12px;color:#475569;">${s.phone || '—'}</td>`;
-                        html += `<td style="padding:10px 12px;color:#475569;">${s.category || '—'}</td>`;
-                        html += `<td style="padding:10px 12px;">${timeStr}</td>`;
-                        html += `<td style="padding:10px 12px;font-weight:700;color:#7c3aed;">${s.visit_count}</td>`;
-                        html += '</tr>';
-                    });
-                    html += '</tbody></table>';
-                    wrap.innerHTML = html;
+
+                    const summaryEl = document.getElementById('online-modal-summary');
+                    if (summaryEl) {
+                        const periodLabels = { '10m': 'آخر 10 دقائق', '1h': 'آخر ساعة', '24h': 'آخر 24 ساعة' };
+                        summaryEl.textContent = `النطاق: ${data.season_name || 'الموسم المختار'} • الفترة: ${periodLabels[period] || period} • العدد: ${_onlineSubscribersCache.length} مشترك (يتجدد تلقائياً كل 30 ثانية)`;
+                    }
+
+                    renderOnlineSubscribersTable();
                 })
                 .catch(() => {
                     if (wrap) wrap.innerHTML = '<p style="text-align:center;color:#ef4444;padding:30px 0;">تعذر تحميل البيانات</p>';
                 });
         }
 
-        // Load stats on page load, then every 30s
+        function renderOnlineSubscribersTable() {
+            const wrap = document.getElementById('online-subs-table-wrap');
+            if (!wrap) return;
+            const catFilter = (document.getElementById('online-category-filter') || {}).value || '';
+            const q = ((document.getElementById('online-search-input') || {}).value || '').trim().toLowerCase();
+
+            const list = _onlineSubscribersCache.filter(s => {
+                if (catFilter && (s.category || '') !== catFilter) return false;
+                if (q) {
+                    const hay = `${s.name || ''} ${s.subscriber_number || ''} ${s.phone || ''} ${s.category || ''}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                }
+                return true;
+            });
+
+            if (list.length === 0) {
+                wrap.innerHTML = '<div style="text-align:center;padding:44px 0;"><div style="font-size:2.8rem;margin-bottom:10px;">😴</div><p style="color:#94a3b8;font-size:0.95rem;">لا يوجد مشتركون مطابقون للفلاتر المحددة</p></div>';
+                return;
+            }
+
+            let html = '<table style="width:100%;border-collapse:collapse;font-size:0.88rem;text-align:right;">';
+            html += '<thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0;">';
+            html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الاسم</th>';
+            html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">رقم الحساب</th>';
+            html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">رقم الهاتف</th>';
+            html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الفئة</th>';
+            html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">آخر نشاط</th>';
+            html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الزيارات</th>';
+            html += '</tr></thead><tbody>';
+            list.forEach((s, i) => {
+                const bg = i % 2 === 0 ? '#fff' : '#f8fafc';
+                let timeStr = '';
+                if (s.minutes_ago === 0) {
+                    timeStr = '<span style="color:#059669;font-weight:700;">الآن 🟢</span>';
+                } else if (s.minutes_ago < 60) {
+                    timeStr = `<span style="color:#0284c7;font-weight:600;">منذ ${s.minutes_ago} د</span>`;
+                } else {
+                    const hrs = Math.floor(s.minutes_ago / 60);
+                    timeStr = `<span style="color:#64748b;">منذ ${hrs} س</span>`;
+                }
+                const dot = s.minutes_ago <= 10 ? '🟢' : '🔵';
+                html += `<tr style="background:${bg};border-bottom:1px solid #f1f5f9;">`;
+                html += `<td style="padding:10px 12px;font-weight:700;color:#1e293b;">${dot} ${_escHtml(s.name)}</td>`;
+                html += `<td style="padding:10px 12px;color:#475569;">${_escHtml(s.subscriber_number || '—')}</td>`;
+                html += `<td style="padding:10px 12px;color:#475569;">${_escHtml(s.phone || '—')}</td>`;
+                html += `<td style="padding:10px 12px;color:#475569;">${_escHtml(s.category || '—')}</td>`;
+                html += `<td style="padding:10px 12px;">${timeStr}</td>`;
+                html += `<td style="padding:10px 12px;font-weight:700;color:#7c3aed;">${Number(s.visit_count || 0)}</td>`;
+                html += '</tr>';
+            });
+            html += '</tbody></table>';
+            wrap.innerHTML = html;
+        }
+
+        function openVisitingSubscribersModal() {
+            const modal = document.getElementById('visiting-subs-modal');
+            if (!modal) return;
+            modal.style.display = 'flex';
+            loadVisitingSubscribers();
+        }
+
+        function closeVisitingSubscribersModal() {
+            const modal = document.getElementById('visiting-subs-modal');
+            if (modal) modal.style.display = 'none';
+        }
+
+        function debounceVisitingSearch() {
+            if (_visitingSearchTimer) clearTimeout(_visitingSearchTimer);
+            _visitingSearchTimer = setTimeout(loadVisitingSubscribers, 250);
+        }
+
+        function loadVisitingSubscribers() {
+            const wrap = document.getElementById('visiting-subs-table-wrap');
+            if (!wrap) return;
+            wrap.innerHTML = '<p style="text-align:center;color:#94a3b8;padding:30px 0;">جاري التحميل...</p>';
+
+            const mode = (document.getElementById('visiting-mode-filter') || {}).value || 'visited';
+            const scope = (document.getElementById('visiting-scope-filter') || {}).value || 'season';
+            const category = (document.getElementById('visiting-category-filter') || {}).value || '';
+            const search = ((document.getElementById('visiting-search-input') || {}).value || '').trim();
+
+            const qs = new URLSearchParams({ mode, scope, category, search });
+            fetch(`/api/stats/visiting-subscribers?${qs.toString()}`)
+                .then(r => r.ok ? r.json() : null)
+                .then(data => {
+                    if (!data) {
+                        wrap.innerHTML = '<p style="text-align:center;color:#ef4444;padding:30px 0;">تعذر تحميل البيانات</p>';
+                        return;
+                    }
+
+                    // تحديث قائمة الفئات مع الحفاظ على الاختيار
+                    const catSel = document.getElementById('visiting-category-filter');
+                    if (catSel && Array.isArray(data.categories)) {
+                        const prev = catSel.value;
+                        catSel.innerHTML = '<option value="">كل الفئات</option>' +
+                            data.categories.map(c => `<option value="${_escHtml(c)}">${_escHtml(c)}</option>`).join('');
+                        if (prev && data.categories.includes(prev)) catSel.value = prev;
+                    }
+
+                    const summaryEl = document.getElementById('visiting-modal-summary');
+                    if (summaryEl) {
+                        summaryEl.textContent = `${data.season_name || ''} • الإجمالي: ${data.total_all} | زاروا: ${data.visited_count} | لم يزوروا: ${data.never_visited_count} • المعروض: ${data.total_matching}`;
+                    }
+
+                    const list = data.subscribers || [];
+                    if (list.length === 0) {
+                        wrap.innerHTML = '<div style="text-align:center;padding:44px 0;"><div style="font-size:2.8rem;margin-bottom:10px;">🔎</div><p style="color:#94a3b8;font-size:0.95rem;">لا توجد نتائج مطابقة للفلتر المحدد</p></div>';
+                        return;
+                    }
+
+                    let html = '<table style="width:100%;border-collapse:collapse;font-size:0.88rem;text-align:right;">';
+                    html += '<thead><tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0;">';
+                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الاسم</th>';
+                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">رقم الحساب</th>';
+                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الهاتف</th>';
+                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">الفئة</th>';
+                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">عدد الزيارات</th>';
+                    html += '<th style="padding:10px 12px;font-weight:700;color:#475569;">آخر تواجد</th>';
+                    html += '</tr></thead><tbody>';
+                    list.forEach((s, i) => {
+                        const bg = i % 2 === 0 ? '#fff' : '#f8fafc';
+                        const badge = s.has_visited
+                            ? `<span style="color:#059669;font-weight:700;">${_escHtml(s.last_seen || 'زار الموقع')}</span>`
+                            : '<span style="color:#dc2626;font-weight:700;">لم يزر الموقع</span>';
+                        html += `<tr style="background:${bg};border-bottom:1px solid #f1f5f9;">`;
+                        html += `<td style="padding:10px 12px;font-weight:700;color:#1e293b;">${_escHtml(s.name)}</td>`;
+                        html += `<td style="padding:10px 12px;color:#475569;">${_escHtml(s.subscriber_number || '—')}</td>`;
+                        html += `<td style="padding:10px 12px;color:#475569;">${_escHtml(s.phone || '—')}</td>`;
+                        html += `<td style="padding:10px 12px;color:#475569;">${_escHtml(s.category || '—')}</td>`;
+                        html += `<td style="padding:10px 12px;font-weight:700;color:#7c3aed;">${Number(s.visit_count || 0)}</td>`;
+                        html += `<td style="padding:10px 12px;">${badge}</td>`;
+                        html += '</tr>';
+                    });
+                    html += '</tbody></table>';
+                    wrap.innerHTML = html;
+                })
+                .catch(() => {
+                    wrap.innerHTML = '<p style="text-align:center;color:#ef4444;padding:30px 0;">تعذر تحميل البيانات</p>';
+                });
+        }
+
+        // Load stats on page load, then every 30s (only while tab is visible)
         document.addEventListener('DOMContentLoaded', function() {
             if (document.getElementById('stat-online-count')) {
-                loadVisitorsStats();
-                setInterval(loadVisitorsStats, 15000);
+                loadVisitorsStats(true);
+                setInterval(() => loadVisitorsStats(false), 30000);
             }
         });
 
-        // Close modal on outside click
+        // Close modals on outside click
         document.addEventListener('click', function(e) {
-            const modal = document.getElementById('online-subs-modal');
-            if (modal && e.target === modal) modal.style.display = 'none';
+            const onlineModal = document.getElementById('online-subs-modal');
+            if (onlineModal && e.target === onlineModal) closeOnlineSubscribersModal();
+            const visitingModal = document.getElementById('visiting-subs-modal');
+            if (visitingModal && e.target === visitingModal) closeVisitingSubscribersModal();
         });
 
         // Apply saved preference immediately on page load

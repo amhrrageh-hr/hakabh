@@ -3227,16 +3227,19 @@ class _BatchPaymentWorker(QThread):
     finished = pyqtSignal(int, int, int)   # created, updated, skipped
     error    = pyqtSignal(str)
 
-    def __init__(self, db_url, selected_ids, amount, due_date, inst, cycle, note, staff_id):
+    def __init__(self, db_url, selected_ids, amount, due_date, inst, cycle, note, staff_id,
+                 mode="fifo", use_cat_amount=False):
         super().__init__()
-        self.db_url       = db_url
-        self.selected_ids = list(selected_ids)
-        self.amount       = amount
-        self.due_date     = due_date
-        self.inst         = inst
-        self.cycle        = cycle
-        self.note         = note
-        self.staff_id     = staff_id
+        self.db_url         = db_url
+        self.selected_ids   = list(selected_ids)
+        self.amount         = amount
+        self.due_date       = due_date
+        self.inst           = inst
+        self.cycle          = cycle
+        self.note           = note
+        self.staff_id       = staff_id
+        self.mode           = mode or "fifo"
+        self.use_cat_amount = bool(use_cat_amount)
 
     def run(self):
         db = db_mod.SessionLocal()
@@ -3250,8 +3253,10 @@ class _BatchPaymentWorker(QThread):
                 self.finished.emit(0, 0, 0)
                 return
 
-            # 1. جلب البيانات المشتركة دفعة واحدة لتفادي مئات الاستعلامات الشبكية المتكررة
-            cats_map  = {c.name: c for c in db.query(db_mod.Category).all()}
+            # 1. جلب البيانات المشتركة دفعة واحدة مع عزل الفئات حسب (season_id, name) لمنع أي تداخل بين المواسم
+            all_cats = db.query(db_mod.Category).all()
+            cats_by_season = {(c.season_id, c.name): c for c in all_cats}
+            cats_fallback  = {c.name: c for c in all_cats}
             staff_obj = db.get(db_mod.Staff, self.staff_id) if self.staff_id else None
             s_name    = staff_obj.name if staff_obj else None
 
@@ -3264,7 +3269,8 @@ class _BatchPaymentWorker(QThread):
                 db_mod.Payment.subscriber_id.in_(self.selected_ids)
             ).order_by(
                 db_mod.Payment.cycle_number.asc(),
-                db_mod.Payment.installment_number.asc()
+                db_mod.Payment.installment_number.asc(),
+                db_mod.Payment.id.asc()
             ).all()
 
             payments_by_sub = {}
@@ -3280,94 +3286,120 @@ class _BatchPaymentWorker(QThread):
 
                 self.progress.emit(idx + 1, total, sub.name)
 
-                cat = cats_map.get(sub.category)
-                cat_amount = cat.amount if (cat and cat.amount and cat.amount > 0) else self.amount
-                max_c = cat.max_cycles       if cat else 99
-                max_i = cat.max_installments if cat else 99
+                cat = cats_by_season.get((sub.season_id, sub.category)) or cats_fallback.get(sub.category)
+                cat_amount = float(cat.amount) if (cat and cat.amount and cat.amount > 0) else float(self.amount or 0.0)
+                max_c = int(cat.max_cycles)       if (cat and cat.max_cycles) else 99
+                max_i = int(cat.max_installments) if (cat and cat.max_installments) else 99
                 cat_start = (cat.start_date.date() if hasattr(cat.start_date, 'date') else cat.start_date) if (cat and cat.start_date) else None
 
-                remaining = self.amount
-                sub_payments = payments_by_sub.get(sid, [])
+                remaining = cat_amount if self.use_cat_amount else float(self.amount or 0.0)
+                if remaining <= 0:
+                    skipped += 1
+                    continue
 
-                # أ. التوزيع على الأقساط غير المسددة أولاً (FIFO)
-                targets = [p for p in sub_payments if not p.is_paid]
+                sub_payments = payments_by_sub.get(sid, [])
                 last_processed_c = 0
                 last_processed_i = 0
 
-                for p in targets:
-                    if remaining <= 0:
-                        break
+                # أ. في الوضع التلقائي (FIFO): التوزيع على أقدم الأقساط غير المسددة أولاً
+                if self.mode != "specific":
+                    targets = [p for p in sub_payments if not p.is_paid]
+                    for p in targets:
+                        if remaining <= 0.001:
+                            break
+                        p_amt = float(p.amount or 0.0)
+                        if p_amt <= 0:
+                            continue
 
-                    if remaining < p.amount:
-                        balance  = p.amount - remaining
-                        p.amount = remaining
-                        p.is_paid          = True
-                        p.paid_date        = self.due_date
-                        p.staff_id         = self.staff_id
-                        p.is_staff_settled = False
-                        p.note = db_mod.build_installment_note(
-                            is_paid=True, due_date=p.due_date,
-                            paid_date=self.due_date, user_note=self.note,
-                            staff_name=s_name, is_partial=True
-                        )
-                        new_unpaid = db_mod.Payment(
-                            subscriber_id      = sid,
-                            amount             = balance,
-                            due_date           = p.due_date,
-                            is_paid            = False,
-                            cycle_number       = p.cycle_number,
-                            installment_number = p.installment_number,
-                            note=db_mod.build_installment_note(
-                                is_paid=False, due_date=p.due_date, is_partial=True
+                        if remaining < p_amt - 0.001:
+                            balance  = round(p_amt - remaining, 2)
+                            p.amount = round(remaining, 2)
+                            p.is_paid          = True
+                            p.paid_date        = self.due_date
+                            p.staff_id         = self.staff_id
+                            p.is_staff_settled = False
+                            p.note = db_mod.build_installment_note(
+                                is_paid=True, due_date=p.due_date,
+                                paid_date=self.due_date, user_note=self.note,
+                                staff_name=s_name, is_partial=True
                             )
-                        )
-                        db.add(new_unpaid)
-                        sub_payments.append(new_unpaid)
-                        remaining = 0
-                        updated  += 1
-                    else:
-                        p.is_paid          = True
-                        p.paid_date        = self.due_date
-                        p.staff_id         = self.staff_id
-                        p.is_staff_settled = False
-                        p.note = db_mod.build_installment_note(
-                            is_paid=True, due_date=p.due_date,
-                            paid_date=self.due_date, user_note=self.note,
-                            staff_name=s_name
-                        )
-                        remaining -= p.amount
-                        updated   += 1
+                            new_unpaid = db_mod.Payment(
+                                subscriber_id      = sid,
+                                amount             = balance,
+                                due_date           = p.due_date,
+                                is_paid            = False,
+                                cycle_number       = p.cycle_number,
+                                installment_number = p.installment_number,
+                                note=db_mod.build_installment_note(
+                                    is_paid=False, due_date=p.due_date, is_partial=True
+                                )
+                            )
+                            db.add(new_unpaid)
+                            sub_payments.append(new_unpaid)
+                            remaining = 0.0
+                            updated  += 1
+                        else:
+                            p.is_paid          = True
+                            p.paid_date        = self.due_date
+                            p.staff_id         = self.staff_id
+                            p.is_staff_settled = False
+                            p.note = db_mod.build_installment_note(
+                                is_paid=True, due_date=p.due_date,
+                                paid_date=self.due_date, user_note=self.note,
+                                staff_name=s_name
+                            )
+                            remaining = round(remaining - p_amt, 2)
+                            updated   += 1
 
-                    last_processed_c = p.cycle_number
-                    last_processed_i = p.installment_number
+                        last_processed_c = int(p.cycle_number or 1)
+                        last_processed_i = int(p.installment_number or 1)
 
-                # ب. إذا بقي رصيد يُكمل للأمام باستخدام القاموس في الذاكرة دون استعلامات شبكية
-                if remaining > 0:
-                    lookup = {(p.cycle_number, p.installment_number): p for p in sub_payments}
-                    if last_processed_c > 0:
+                # ب. التوزيع للأمام (سواء للرصيد المتبقي في FIFO أو ابتداءً من الدورة والقسط المحددين في وضع specific)
+                if remaining > 0.001:
+                    # تجميع قائمة السجلات لكل (دورة، قسط) لتفادي أخطاء السداد الجزئي المكرر
+                    by_slot = {}
+                    for p in sub_payments:
+                        by_slot.setdefault((int(p.cycle_number or 1), int(p.installment_number or 1)), []).append(p)
+
+                    if self.mode == "specific":
+                        curr_c, curr_i = int(self.cycle or 1), int(self.inst or 1)
+                    elif last_processed_c > 0:
                         curr_c, curr_i = last_processed_c, last_processed_i + 1
                         if curr_i > max_i:
                             curr_i  = 1
                             curr_c += 1
                     else:
-                        curr_c, curr_i = self.cycle, self.inst
+                        # إذا لم توجد أي أقساط غير مسددة في FIFO، نبدأ من القسط التالي بعد آخر قسط مسدد
+                        if sub_payments:
+                            last_p = max(sub_payments, key=lambda x: (int(x.cycle_number or 0), int(x.installment_number or 0)))
+                            curr_c, curr_i = int(last_p.cycle_number or 1), int(last_p.installment_number or 1) + 1
+                            if curr_i > max_i:
+                                curr_i  = 1
+                                curr_c += 1
+                        else:
+                            curr_c, curr_i = 1, 1
 
                     safety_counter = 0
                     max_safety     = max_c * max_i
 
-                    while remaining > 0 and curr_c <= max_c and safety_counter < max_safety:
+                    while remaining > 0.001 and curr_c <= max_c and safety_counter < max_safety:
                         safety_counter += 1
-                        p = lookup.get((curr_c, curr_i))
+                        slot_rows = by_slot.get((curr_c, curr_i), [])
+                        unpaid_in_slot = [r for r in slot_rows if not r.is_paid]
+                        paid_in_slot   = [r for r in slot_rows if r.is_paid]
 
-                        if p and p.is_paid:
+                        # إذا كان القسط مسدداً بالكامل بدون أي متبقي غير مسدد، نتجاوزه للتالي
+                        if paid_in_slot and not unpaid_in_slot:
                             curr_i += 1
                             if curr_i > max_i:
                                 curr_i  = 1
                                 curr_c += 1
                             continue
 
-                        pay_now    = min(remaining, cat_amount)
-                        is_partial = (pay_now < cat_amount)
+                        target_p = unpaid_in_slot[0] if unpaid_in_slot else None
+                        expected_here = float(target_p.amount) if (target_p and target_p.amount and target_p.amount > 0) else cat_amount
+                        pay_now    = round(min(remaining, expected_here), 2)
+                        is_partial = (pay_now < expected_here - 0.001)
 
                         if cat_start:
                             day_offset = (curr_c - 1) * max_i + (curr_i - 1)
@@ -3375,21 +3407,21 @@ class _BatchPaymentWorker(QThread):
                         else:
                             sched_due  = self.due_date
 
-                        p_due     = p.due_date if (p and p.due_date) else sched_due
+                        p_due     = target_p.due_date if (target_p and target_p.due_date) else sched_due
                         note_text = db_mod.build_installment_note(
                             is_paid=True, due_date=p_due,
                             paid_date=self.due_date, user_note=self.note,
                             staff_name=s_name, is_partial=is_partial
                         )
 
-                        if p:
-                            p.amount           = pay_now
-                            p.is_paid          = True
-                            p.paid_date        = self.due_date
-                            p.staff_id         = self.staff_id
-                            p.is_staff_settled = False
-                            p.note             = note_text
-                            updated           += 1
+                        if target_p:
+                            target_p.amount           = pay_now
+                            target_p.is_paid          = True
+                            target_p.paid_date        = self.due_date
+                            target_p.staff_id         = self.staff_id
+                            target_p.is_staff_settled = False
+                            target_p.note             = note_text
+                            updated                  += 1
                         else:
                             new_p = db_mod.Payment(
                                 subscriber_id      = sid,
@@ -3404,22 +3436,24 @@ class _BatchPaymentWorker(QThread):
                                 is_staff_settled   = False
                             )
                             db.add(new_p)
-                            lookup[(curr_c, curr_i)] = new_p
+                            by_slot.setdefault((curr_c, curr_i), []).append(new_p)
                             created += 1
 
                         if is_partial:
-                            db.add(db_mod.Payment(
+                            rem_p = db_mod.Payment(
                                 subscriber_id      = sid,
-                                amount             = cat_amount - pay_now,
+                                amount             = round(expected_here - pay_now, 2),
                                 due_date           = p_due,
                                 is_paid            = False,
                                 cycle_number       = curr_c,
                                 installment_number = curr_i,
                                 note               = "متبقي من سداد جزئي"
-                            ))
-                            remaining = 0
+                            )
+                            db.add(rem_p)
+                            by_slot.setdefault((curr_c, curr_i), []).append(rem_p)
+                            remaining = 0.0
                         else:
-                            remaining -= pay_now
+                            remaining = round(remaining - pay_now, 2)
 
                         curr_i += 1
                         if curr_i > max_i:
@@ -3449,31 +3483,56 @@ class BatchPaymentDialog(QDialog):
         self.db       = db
         self._worker  = None
         self._loading = None
+        self._sub_cat_amount_map = {}
+
+        # تحديد الموسم النشط لعزل الفئات والمشتركين بدقة ومنع المساس بالمواسم المؤرشفة
+        self._season_id = None
+        if parent and hasattr(parent, 'get_active_season_id'):
+            try:
+                act_sid = parent.get_active_season_id()
+                if act_sid and act_sid != -1:
+                    self._season_id = act_sid
+            except Exception:
+                pass
+        if not self._season_id:
+            curr_s = db_mod.get_current_season(db)
+            self._season_id = curr_s.id if curr_s else None
+
         self.setWindowTitle("القيد المتعدد - إضافة دفعة لمجموعة")
-        fit_dialog_to_screen(self, 600, 700)
+        fit_dialog_to_screen(self, 640, 740)
         self.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
 
         layout = QVBoxLayout(self)
-        layout.setSpacing(15)
+        layout.setSpacing(12)
 
-        # تصفية حسب الفئة
+        # تصفية حسب الفئة (مقيدة بالموسم النشط فقط)
         filter_layout = QHBoxLayout()
-        filter_layout.addWidget(QLabel("تصفية حسب الفئة:"))
+        filter_layout.addWidget(QLabel("الفئة / المجموعة:"))
         self.cb_cat = QComboBox()
-        self.cb_cat.addItem("الكل", None)
-        for cat in db.query(db_mod.Category).all():
+        self.cb_cat.addItem("كل فئات الموسم النشط", None)
+        q_cats = db.query(db_mod.Category)
+        if self._season_id:
+            q_cats = q_cats.filter(db_mod.Category.season_id == self._season_id)
+        for cat in q_cats.order_by(db_mod.Category.id.asc()).all():
             self.cb_cat.addItem(cat.name, cat.id)
         self.cb_cat.currentIndexChanged.connect(self.load_subscribers)
-        filter_layout.addWidget(self.cb_cat)
+        filter_layout.addWidget(self.cb_cat, 1)
+
+        self.ent_search = QLineEdit()
+        self.ent_search.setPlaceholderText("🔍 بحث بالاسم أو الرقم أو الجوال...")
+        self.ent_search.textChanged.connect(self._filter_list_items)
+        filter_layout.addWidget(self.ent_search, 1)
         layout.addLayout(filter_layout)
 
-        # شريط التحديد
+        # شريط التحديد والعداد
         subs_header_layout = QHBoxLayout()
-        subs_header_layout.addWidget(QLabel("اختر المشتركين:"))
+        self.lbl_selection_summary = QLabel("المختارون: 0 مشترك")
+        self.lbl_selection_summary.setStyleSheet("font-weight: bold; color: #059669; font-size: 12px;")
+        subs_header_layout.addWidget(self.lbl_selection_summary)
         subs_header_layout.addStretch()
 
-        self.btn_select_all = QPushButton("تحديد الكل")
-        self.btn_select_all.setFixedWidth(90)
+        self.btn_select_all = QPushButton("تحديد الظاهرين")
+        self.btn_select_all.setFixedWidth(105)
         self.btn_select_all.clicked.connect(lambda: self.set_all_check_state(Qt.CheckState.Checked))
         subs_header_layout.addWidget(self.btn_select_all)
 
@@ -3485,30 +3544,47 @@ class BatchPaymentDialog(QDialog):
         layout.addLayout(subs_header_layout)
 
         self.list_subs = QListWidget()
+        self.list_subs.itemChanged.connect(self._update_selection_summary)
         layout.addWidget(self.list_subs)
 
         # نموذج تفاصيل الدفعة
         form_frame = QFrame()
         form_frame.setObjectName("StatCard")
         form = QFormLayout(form_frame)
+        self._form_layout = form
+
+        self.cb_mode = QComboBox()
+        self.cb_mode.addItem("تلقائي — سداد أقدم الأقساط المستحقة (FIFO)", "fifo")
+        self.cb_mode.addItem("دورة وقسط محدد (اختيار يدوي)", "specific")
+        self.cb_mode.currentIndexChanged.connect(self._on_mode_changed)
+        form.addRow("طريقة توزيع السداد:", self.cb_mode)
+
+        self.chk_use_cat_amount = QCheckBox("استخدام قيمة قسط فئة كل مشترك تلقائياً (مثالي عند اختيار كل الفئات)")
+        self.chk_use_cat_amount.toggled.connect(self._on_use_cat_amount_toggled)
+        form.addRow("", self.chk_use_cat_amount)
 
         self.ent_amount = QLineEdit()
+        self.ent_amount.setPlaceholderText("أدخل المبلغ لكل مشترك...")
+        self.ent_amount.textChanged.connect(self._update_selection_summary)
         form.addRow("المبلغ لكل مشترك:", self.ent_amount)
 
         self.ent_date = QDateEdit()
         self.ent_date.setCalendarPopup(True)
         self.ent_date.setDate(QDate.currentDate())
-        form.addRow("التاريخ:", self.ent_date)
+        form.addRow("تاريخ السداد:", self.ent_date)
 
-        self.cb_inst = QComboBox()
-        self.cb_inst.addItems([str(i) for i in range(1, 25)])
-        form.addRow("رقم القسط:", self.cb_inst)
-
+        self.lbl_cycle_row = QLabel("رقم الدورة:")
         self.cb_cycle = QComboBox()
         self.cb_cycle.addItems([str(i) for i in range(1, 11)])
-        form.addRow("رقم الدورة:", self.cb_cycle)
+        form.addRow(self.lbl_cycle_row, self.cb_cycle)
+
+        self.lbl_inst_row = QLabel("رقم القسط:")
+        self.cb_inst = QComboBox()
+        self.cb_inst.addItems([str(i) for i in range(1, 25)])
+        form.addRow(self.lbl_inst_row, self.cb_inst)
 
         self.ent_note = QLineEdit()
+        self.ent_note.setPlaceholderText("ملاحظة اختيارية...")
         form.addRow("الملاحظة:", self.ent_note)
 
         layout.addWidget(form_frame)
@@ -3528,19 +3604,68 @@ class BatchPaymentDialog(QDialog):
 
         layout.addLayout(btns_layout)
 
+        self._on_mode_changed()
         self.load_subscribers()
 
+    def _on_mode_changed(self):
+        is_specific = (self.cb_mode.currentData() == "specific")
+        self.lbl_cycle_row.setVisible(is_specific)
+        self.cb_cycle.setVisible(is_specific)
+        self.lbl_inst_row.setVisible(is_specific)
+        self.cb_inst.setVisible(is_specific)
+
+    def _on_use_cat_amount_toggled(self, checked):
+        self.ent_amount.setEnabled(not checked)
+        self._update_selection_summary()
+
+    def _filter_list_items(self, text):
+        q = (text or "").strip().lower()
+        for i in range(self.list_subs.count()):
+            it = self.list_subs.item(i)
+            it.setHidden(bool(q) and (q not in it.text().lower()))
+
+    def _update_selection_summary(self, *args):
+        sel_ids = self.get_selected_ids()
+        cnt = len(sel_ids)
+        if cnt == 0:
+            self.lbl_selection_summary.setText("المختارون: 0 مشترك")
+            return
+        if self.chk_use_cat_amount.isChecked():
+            est_total = sum(self._sub_cat_amount_map.get(sid, 0.0) for sid in sel_ids)
+            self.lbl_selection_summary.setText(f"المختارون: {cnt} مشترك | الإجمالي حسب الفئات: {est_total:,.0f} ر.ي")
+        else:
+            try:
+                amt = float(self.ent_amount.text().strip() or 0)
+                est_total = cnt * amt if amt > 0 else 0.0
+            except ValueError:
+                est_total = 0.0
+            if est_total > 0:
+                self.lbl_selection_summary.setText(f"المختارون: {cnt} مشترك | الإجمالي المتوقع: {est_total:,.0f} ر.ي")
+            else:
+                self.lbl_selection_summary.setText(f"المختارون: {cnt} مشترك")
+
     def load_subscribers(self):
+        self.list_subs.blockSignals(True)
         self.list_subs.clear()
+        self._sub_cat_amount_map = {}
         cat_id = self.cb_cat.currentData()
         max_i, max_c = 24, 10
 
+        q_all_cats = self.db.query(db_mod.Category)
+        if self._season_id:
+            q_all_cats = q_all_cats.filter(db_mod.Category.season_id == self._season_id)
+        cat_amt_by_name = {c.name: float(c.amount or 0.0) for c in q_all_cats.all()}
+
         query = self.db.query(db_mod.Subscriber).filter(db_mod.Subscriber.status == "accepted")
+        if self._season_id:
+            query = query.filter(db_mod.Subscriber.season_id == self._season_id)
         if cat_id:
             cat = self.db.get(db_mod.Category, cat_id)
             if cat:
-                max_i = cat.max_installments
-                max_c = cat.max_cycles
+                max_i = int(cat.max_installments or 12)
+                max_c = int(cat.max_cycles or 10)
+                if cat.amount and float(cat.amount) > 0 and not self.chk_use_cat_amount.isChecked():
+                    self.ent_amount.setText(str(int(cat.amount) if float(cat.amount).is_integer() else cat.amount))
             cat_name = self.cb_cat.currentText()
             query = query.filter(db_mod.Subscriber.category == cat_name)
 
@@ -3571,19 +3696,30 @@ class BatchPaymentDialog(QDialog):
                     next_unpaid_map[sub_id] = (c_num, i_num)
 
         for s in subs:
+            self._sub_cat_amount_map[s.id] = cat_amt_by_name.get(s.category, 0.0)
             if s.id in next_unpaid_map:
-                c_num, i_num   = next_unpaid_map[s.id]
-                status_hint = f" | القسط التالي: د{c_num}/ق{i_num}"
+                c_num, i_num = next_unpaid_map[s.id]
+                status_hint  = f" | التالي: د{c_num}/ق{i_num}"
             else:
-                status_hint = " | ✅ مكتمل"
-            item = QListWidgetItem(f"{s.name} ({s.subscriber_number or s.phone}){status_hint}")
+                status_hint  = " | ✅ مكتمل"
+            cat_badge = f" [{s.category}]" if not cat_id and s.category else ""
+            item = QListWidgetItem(f"{s.name} ({s.subscriber_number or s.phone}){cat_badge}{status_hint}")
             item.setData(Qt.ItemDataRole.UserRole, s.id)
             item.setCheckState(Qt.CheckState.Unchecked)
             self.list_subs.addItem(item)
 
+        self.list_subs.blockSignals(False)
+        self._filter_list_items(self.ent_search.text())
+        self._update_selection_summary()
+
     def set_all_check_state(self, state):
+        self.list_subs.blockSignals(True)
         for i in range(self.list_subs.count()):
-            self.list_subs.item(i).setCheckState(state)
+            it = self.list_subs.item(i)
+            if state == Qt.CheckState.Unchecked or not it.isHidden():
+                it.setCheckState(state)
+        self.list_subs.blockSignals(False)
+        self._update_selection_summary()
 
     def get_selected_ids(self):
         return [
@@ -3598,34 +3734,47 @@ class BatchPaymentDialog(QDialog):
             ModernDialog(self, "تنبيه", "يرجى اختيار مشترك واحد على الأقل").exec()
             return
 
-        # التحقق من المبلغ
-        try:
-            amount_str = self.ent_amount.text().strip()
-            if not amount_str:
-                ModernDialog(self, "خطأ", "يرجى إدخال المبلغ").exec()
+        use_cat_amt = self.chk_use_cat_amount.isChecked()
+        amount = 0.0
+        if not use_cat_amt:
+            try:
+                amount_str = self.ent_amount.text().strip()
+                if not amount_str:
+                    ModernDialog(self, "خطأ", "يرجى إدخال المبلغ").exec()
+                    return
+                amount = float(amount_str)
+                if amount <= 0:
+                    ModernDialog(self, "خطأ", "يجب أن يكون المبلغ أكبر من صفر").exec()
+                    return
+            except ValueError:
+                ModernDialog(self, "خطأ", "يرجى إدخال مبلغ صحيح").exec()
                 return
-            amount = float(amount_str)
-            if amount <= 0:
-                ModernDialog(self, "خطأ", "يجب أن يكون المبلغ أكبر من صفر").exec()
-                return
-        except ValueError:
-            ModernDialog(self, "خطأ", "يرجى إدخال مبلغ صحيح").exec()
-            return
 
+        mode     = self.cb_mode.currentData() or "fifo"
         due_date = datetime.datetime.combine(self.ent_date.date().toPyDate(), datetime.time.min)
-        inst     = int(self.cb_inst.currentText())
-        cycle    = int(self.cb_cycle.currentText())
+        inst     = int(self.cb_inst.currentText()) if self.cb_inst.currentText().isdigit() else 1
+        cycle    = int(self.cb_cycle.currentText()) if self.cb_cycle.currentText().isdigit() else 1
         note     = self.ent_note.text().strip()
         staff    = getattr(self.parent(), 'logged_in_staff', None)
         staff_id = staff.id if staff else None
 
-        # استخراج رابط DB غير المقنع
-        db_url = get_safe_db_url(self.db)
+        # رسالة تأكيد واضحة قبل تنفيذ القيد الجماعي
+        est_total = sum(self._sub_cat_amount_map.get(sid, 0.0) for sid in selected_ids) if use_cat_amt else (len(selected_ids) * amount)
+        mode_desc = f"الدورة {cycle} - القسط {inst}" if mode == "specific" else "تلقائي (أقدم الأقساط المستحقة FIFO)"
+        amt_desc  = "قيمة قسط فئة كل مشترك تلقائياً" if use_cat_amt else f"{amount:,.2f} ر.ي لكل مشترك"
+        confirm_msg = (
+            f"هل أنت متأكد من تسجيل القيد المتعدد؟\n\n"
+            f"• عدد المشتركين المختارين: {len(selected_ids)}\n"
+            f"• المبلغ: {amt_desc}\n"
+            f"• الإجمالي المتوقع: {est_total:,.2f} ر.ي\n"
+            f"• طريقة التوزيع: {mode_desc}"
+        )
+        if not ModernDialog(self, "تأكيد القيد المتعدد", confirm_msg, is_confirm=True).exec():
+            return
 
-        # تعطيل الأزرار
+        db_url = get_safe_db_url(self.db)
         self._set_buttons_enabled(False)
 
-        # نافذة التحميل مع شريط تقدم حقيقي
         self._loading = LoadingDialog(
             self,
             title="⏳ جاري تسجيل السداد...",
@@ -3635,16 +3784,22 @@ class BatchPaymentDialog(QDialog):
         self._loading.progress_bar.setValue(0)
         self._loading.show()
 
-        # تشغيل Worker في Thread منفصل
         self._worker = _BatchPaymentWorker(
             db_url=db_url, selected_ids=selected_ids,
             amount=amount, due_date=due_date,
-            inst=inst, cycle=cycle, note=note, staff_id=staff_id
+            inst=inst, cycle=cycle, note=note, staff_id=staff_id,
+            mode=mode, use_cat_amount=use_cat_amt
         )
         self._worker.progress.connect(self._on_progress)
         self._worker.finished.connect(self._on_finished)
         self._worker.error.connect(self._on_error)
         self._worker.start()
+
+    def closeEvent(self, event):
+        if self._worker and self._worker.isRunning():
+            event.ignore()
+            return
+        super().closeEvent(event)
 
     def _on_progress(self, current: int, total: int, name: str):
         if self._loading:
