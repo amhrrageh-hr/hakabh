@@ -952,6 +952,27 @@ class SubscribersMixin:
                 new_acc = (dialog.ent_acc.text() or "").strip()
                 new_pwd = (dialog.ent_pwd.text() or "").strip()
 
+                if new_pwd and len(new_pwd) < 6:
+                    ModernDialog(self, "خطأ", "يجب أن تكون كلمة المرور الجديدة 6 أحرف على الأقل.").exec()
+                    return
+
+                old_acc = (sub.subscriber_number or "").strip()
+                if new_acc and new_acc != old_acc:
+                    q_dup_acc = self.db.query(db_mod.Subscriber).filter(
+                        db_mod.Subscriber.subscriber_number == new_acc,
+                        db_mod.Subscriber.id != sub.id
+                    )
+                    if sub.season_id:
+                        q_dup_acc = q_dup_acc.filter(db_mod.Subscriber.season_id == sub.season_id)
+                    dup_acc = q_dup_acc.first()
+                    if dup_acc:
+                        ModernDialog(
+                            self,
+                            "تنبيه",
+                            f"رقم الحساب ({new_acc}) مستخدم مسبقاً للمشترك ({dup_acc.name}) في نفس الموسم."
+                        ).exec()
+                        return
+
                 # عزل بيانات المواسم المؤرشفة تماماً: تعديل الموسم المفتوح لا يمس الموسم المؤرشف والعكس
                 is_sub_archived = db_mod.is_season_archived(self.db, getattr(sub, "season_id", None))
                 if is_sub_archived:
@@ -986,8 +1007,13 @@ class SubscribersMixin:
 
                 new_pwd_hash = security.hash_password(new_pwd) if new_pwd else None
 
-                # رقم الحساب خاص بالفئة الحالية فقط
+                # رقم الحساب خاص بالفئة الحالية فقط (مع تحديث سجل الفائزين إن كان قد فاز سابقاً)
                 sub.subscriber_number = new_acc
+                if new_acc and old_acc and new_acc != old_acc:
+                    q_upd_win = self.db.query(db_mod.Winner).filter(db_mod.Winner.subscriber_number == old_acc)
+                    if sub.season_id:
+                        q_upd_win = q_upd_win.filter(db_mod.Winner.season_id == sub.season_id)
+                    q_upd_win.update({db_mod.Winner.subscriber_number: new_acc}, synchronize_session=False)
 
                 # تعميم الاسم ورقم الهاتف وكلمة المرور على جميع الفئات المرتبطة بنفس المشترك
                 for acc in linked_accounts:

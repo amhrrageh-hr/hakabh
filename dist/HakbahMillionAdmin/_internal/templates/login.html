@@ -119,6 +119,14 @@
                 <label class="block text-xs greenish-white mr-2">كلمة المرور</label>
                 <input type="password" name="password" required placeholder="••••••••"
                     class="input-premium">
+                <div class="text-left pl-1 pt-1">
+                    <button type="button" onclick="toggleForgotHint()" class="text-xs greenish-white opacity-75 hover:opacity-100 hover:gold-text transition-all underline decoration-dotted bg-transparent border-0 cursor-pointer">
+                        نسيت كلمة المرور؟
+                    </button>
+                </div>
+                <div id="forgotHintBox" class="hidden text-xs leading-relaxed p-3 rounded-xl" style="background:rgba(212,175,55,0.12);border:1px solid rgba(212,175,55,0.35);color:#fef08a;">
+                    🔐 لاستعادة كلمة المرور، يرجى التواصل مع إدارة هكبة المليون مع ذكر اسمك ورقم هاتفك المسجل ليتم تعيين كلمة مرور جديدة لك فوراً.
+                </div>
             </div>
 
             <button type="submit" id="loginBtn" class="btn-gold text-lg mt-4">دخول المنصة</button>
@@ -132,6 +140,11 @@
     </div>
 
     <script>
+        function toggleForgotHint() {
+            const box = document.getElementById('forgotHintBox');
+            if (box) box.classList.toggle('hidden');
+        }
+
         document.getElementById('loginForm').addEventListener('submit', async (e) => {
             e.preventDefault();
             const btn = document.getElementById('loginBtn');

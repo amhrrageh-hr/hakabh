@@ -87,6 +87,12 @@ Source: "{#SourceDir}\hakbah.db"; \
     DestName: "hakbah.db"; \
     Flags: ignoreversion onlyifdoesntexist
 
+; --- ملف اعتماد Google Drive OAuth (بدون gdrive_token.json لحماية جلسة الحساب) ---
+Source: "{#SourceDir}\gdrive_credentials.json"; \
+    DestDir: "{app}"; \
+    DestName: "gdrive_credentials.json"; \
+    Flags: ignoreversion onlyifdoesntexist
+
 [Icons]
 ; --- قائمة ابدأ ---
 Name: "{autoprograms}\{#AppName}"; \
