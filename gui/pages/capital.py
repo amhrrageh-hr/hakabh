@@ -46,7 +46,7 @@ class CapitalMixin:
         btn_refresh_cap = QPushButton("🔄 تحديث")
         btn_refresh_cap.setObjectName("PrimaryBtn")
         btn_refresh_cap.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_refresh_cap.clicked.connect(lambda: (self.refresh_capital_stats(), self.refresh_current_capital_tab()))
+        btn_refresh_cap.clicked.connect(lambda: (self._mark_capital_tabs_dirty(), self.refresh_capital_stats(), self.refresh_current_capital_tab(force=True)))
         header_layout.addWidget(btn_refresh_cap)
         header_layout.addStretch()
         layout.addLayout(header_layout)
@@ -108,6 +108,10 @@ class CapitalMixin:
         
         self.capital_tabs.addTab(self.tab_cap_categories, "تحليل الفئات والسيولة")
         
+        self._cap_def_page = 0
+        self._cap_def_page_size = 100
+        self._cap_dirty_tabs = {0, 1, 2, 3, 4}
+
         # Tab 2: Defaulters / Unpaid
         self.tab_cap_defaulters = QWidget()
         t2_layout = QVBoxLayout(self.tab_cap_defaulters)
@@ -121,9 +125,9 @@ class CapitalMixin:
         self._cap_search_def_timer = QTimer(page)
         self._cap_search_def_timer.setSingleShot(True)
         self._cap_search_def_timer.setInterval(300)
-        self._cap_search_def_timer.timeout.connect(self.refresh_capital_defaulters)
+        self._cap_search_def_timer.timeout.connect(self._on_defaulters_search_changed)
         self.cap_search_def.textChanged.connect(lambda: self._cap_search_def_timer.start())
-        self.cap_search_def.returnPressed.connect(lambda: (self._cap_search_def_timer.stop(), self.refresh_capital_defaulters()))
+        self.cap_search_def.returnPressed.connect(lambda: (self._cap_search_def_timer.stop(), self._on_defaulters_search_changed()))
         t2_header.addWidget(self.cap_search_def, 1)
         
         btn_pay_all = QPushButton("⚡ سداد المتأخرات دفعة واحدة")
@@ -145,9 +149,32 @@ class CapitalMixin:
         ])
         _make_responsive_table(self.table_cap_defaulters)
         self.table_cap_defaulters.setMinimumHeight(240)
+        self.table_cap_defaulters.cellClicked.connect(self._on_defaulter_cell_clicked)
         # تفعيل النقر المزدوج لفتح كشف الحساب من جدول المتأخرات
-        self.table_cap_defaulters.cellDoubleClicked.connect(lambda r, c: self.open_account_details(self.table_cap_defaulters.item(r, 0).data(Qt.ItemDataRole.UserRole)))
+        self.table_cap_defaulters.cellDoubleClicked.connect(
+            lambda r, c: self.open_account_details(self.table_cap_defaulters.item(r, 0).data(Qt.ItemDataRole.UserRole))
+            if (c != 6 and self.table_cap_defaulters.item(r, 0)) else None
+        )
         t2_layout.addWidget(self.table_cap_defaulters)
+
+        # شريط التنقل بين صفحات المتأخرات لمنع تهنيج الواجهة عند وجود آلاف الأقساط
+        def_pager = QHBoxLayout()
+        def_pager.setSpacing(10)
+        self.btn_def_prev = QPushButton("◀ السابق")
+        self.btn_def_prev.setObjectName("SecondaryBtn")
+        self.btn_def_prev.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_def_prev.clicked.connect(lambda: self._change_defaulters_page(-1))
+        self.lbl_def_page_info = QLabel("صفحة 1 من 1")
+        self.lbl_def_page_info.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_def_page_info.setStyleSheet("font-weight: bold; font-size: 12px;")
+        self.btn_def_next = QPushButton("التالي ▶")
+        self.btn_def_next.setObjectName("SecondaryBtn")
+        self.btn_def_next.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_def_next.clicked.connect(lambda: self._change_defaulters_page(1))
+        def_pager.addWidget(self.btn_def_prev)
+        def_pager.addWidget(self.lbl_def_page_info, 1)
+        def_pager.addWidget(self.btn_def_next)
+        t2_layout.addLayout(def_pager)
         
         self.capital_tabs.addTab(self.tab_cap_defaulters, "الأقساط غير المسددة (المتأخرات)")
         
@@ -349,8 +376,16 @@ class CapitalMixin:
         page.setWidget(container)
         return page
 
-    def refresh_current_capital_tab(self):
+    def _mark_capital_tabs_dirty(self):
+        self._cap_dirty_tabs = {0, 1, 2, 3, 4}
+
+    def refresh_current_capital_tab(self, force=False):
         idx = self.capital_tabs.currentIndex()
+        if not hasattr(self, '_cap_dirty_tabs'):
+            self._cap_dirty_tabs = {0, 1, 2, 3, 4}
+        if not force and idx not in self._cap_dirty_tabs:
+            return
+        self._cap_dirty_tabs.discard(idx)
         if idx == 0:
             self.refresh_capital_categories()
         elif idx == 1:
@@ -369,11 +404,13 @@ class CapitalMixin:
         except Exception:
             pass
         self.db.expire_all()
+        self._mark_capital_tabs_dirty()
+        self._cap_def_page = 0
         self.content_stack.setCurrentWidget(page)
         self._update_nav_style("إدارة رأس المال")
         self.load_capital_category_filter()
         self.refresh_capital_stats()
-        self.refresh_current_capital_tab()
+        self.refresh_current_capital_tab(force=True)
 
     def _get_capital_season_id(self):
         if hasattr(self, 'get_active_season_id'):
@@ -430,8 +467,10 @@ class CapitalMixin:
         self.cap_filter_cat.blockSignals(False)
 
     def refresh_capital_on_category_change(self):
+        self._cap_def_page = 0
+        self._mark_capital_tabs_dirty()
         self.refresh_capital_stats()
-        self.refresh_current_capital_tab()
+        self.refresh_current_capital_tab(force=True)
 
     def sync_unpaid_installments(self):
         """توليد الأقساط اليومية المفقودة للمشتركين بشكل موحد وآمن دون أي تكرار عبر الدالة المركزية"""
@@ -812,8 +851,37 @@ class CapitalMixin:
             )
         return query
 
+    def _on_defaulters_search_changed(self):
+        self._cap_def_page = 0
+        self.refresh_capital_defaulters()
+
+    def _change_defaulters_page(self, delta):
+        self._cap_def_page = max(0, getattr(self, '_cap_def_page', 0) + delta)
+        self.refresh_capital_defaulters()
+
+    def _on_defaulter_cell_clicked(self, row, col):
+        if col != 6:
+            return
+        item = self.table_cap_defaulters.item(row, 6)
+        if item:
+            pid = item.data(Qt.ItemDataRole.UserRole)
+            if pid:
+                self.quick_pay_payment(pid)
+
     def refresh_capital_defaulters(self):
-        unpaid_data = self._build_defaulters_query().order_by(db_mod.Payment.due_date.asc()).all()
+        base_q = self._build_defaulters_query()
+        total_rows = int(base_q.count() or 0)
+        page_size = max(1, int(getattr(self, '_cap_def_page_size', 100)))
+        total_pages = max(1, (total_rows + page_size - 1) // page_size)
+        curr_page = min(max(0, getattr(self, '_cap_def_page', 0)), total_pages - 1)
+        self._cap_def_page = curr_page
+
+        unpaid_data = (
+            base_q.order_by(db_mod.Payment.due_date.asc())
+            .offset(curr_page * page_size)
+            .limit(page_size)
+            .all()
+        )
         self.table_cap_defaulters.setUpdatesEnabled(False)
         try:
             self.table_cap_defaulters.setRowCount(len(unpaid_data))
@@ -826,6 +894,14 @@ class CapitalMixin:
                 amt_item.setForeground(QColor("#ef4444"))
                 amt_item.setFont(QFont("Tajawal", 9, QFont.Weight.Bold))
 
+                pay_item = QTableWidgetItem("💳 سداد سريع")
+                pay_item.setData(Qt.ItemDataRole.UserRole, p.id)
+                pay_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                pay_item.setForeground(QColor("#ffffff"))
+                pay_item.setBackground(QColor("#ef4444"))
+                pay_item.setFont(QFont("Tajawal", 9, QFont.Weight.Bold))
+                pay_item.setToolTip("انقر لتسجيل سداد هذا القسط فوراً")
+
                 items = [
                     name_item,
                     QTableWidgetItem(sub.phone or "-"),
@@ -833,21 +909,18 @@ class CapitalMixin:
                     QTableWidgetItem(f"دورة {p.cycle_number} - قسط {p.installment_number}"),
                     QTableWidgetItem(date_cell),
                     amt_item,
+                    pay_item,
                 ]
 
                 for col, item in enumerate(items):
                     self.table_cap_defaulters.setItem(i, col, item)
-
-                btn_pay = QPushButton("سداد سريع")
-                btn_pay.setStyleSheet(
-                    "QPushButton { background-color: #ef4444; color: white; border-radius: 4px; padding: 4px 8px; font-weight: bold; } "
-                    "QPushButton:hover { background-color: #dc2626; }"
-                )
-                btn_pay.setCursor(Qt.CursorShape.PointingHandCursor)
-                btn_pay.clicked.connect(lambda checked, pid=p.id: self.quick_pay_payment(pid))
-                self.table_cap_defaulters.setCellWidget(i, 6, btn_pay)
         finally:
             self.table_cap_defaulters.setUpdatesEnabled(True)
+
+        if hasattr(self, 'lbl_def_page_info'):
+            self.lbl_def_page_info.setText(f"صفحة {curr_page + 1} من {total_pages}  (إجمالي الأقساط المتأخرة: {total_rows:,})")
+            self.btn_def_prev.setEnabled(curr_page > 0)
+            self.btn_def_next.setEnabled(curr_page + 1 < total_pages)
 
     def quick_pay_payment(self, pid):
         p = self.db.get(db_mod.Payment, pid)
@@ -877,8 +950,9 @@ class CapitalMixin:
                 self.db.commit()
                 ModernDialog(self, "نجاح", "تم تسجيل السداد بنجاح").exec()
 
+                self._mark_capital_tabs_dirty()
                 self.refresh_capital_stats()
-                self.refresh_current_capital_tab()
+                self.refresh_current_capital_tab(force=True)
             except Exception as e:
                 self.db.rollback()
                 ModernDialog(self, "خطأ", f"حدث خطأ أثناء السداد: {e}").exec()
@@ -934,8 +1008,9 @@ class CapitalMixin:
             prog.close()
             ModernDialog(self, "نجاح", f"تم تسجيل سداد جميع الأقساط المتأخرة ({count} قسط) بنجاح ✅").exec()
 
+            self._mark_capital_tabs_dirty()
             self.refresh_capital_stats()
-            self.refresh_current_capital_tab()
+            self.refresh_current_capital_tab(force=True)
         except Exception as e:
             prog.close()
             self.db.rollback()
@@ -1298,12 +1373,6 @@ class CapitalMixin:
             ModernDialog(self, "خطأ", f"حدث خطأ أثناء التصدير: {err}").exec()
 
     def refresh_capital_winners(self):
-        try:
-            self.db.rollback()
-        except Exception:
-            pass
-        self.db.expire_all()
-
         season_id = self._get_capital_season_id()
         query = self.db.query(db_mod.Winner)
         if season_id and season_id != -1:
@@ -1325,9 +1394,16 @@ class CapitalMixin:
             q_subs = q_subs.filter(db_mod.Subscriber.season_id == season_id)
             q_cats = q_cats.filter(db_mod.Category.season_id == season_id)
         all_subs = q_subs.all()
+        sub_by_id = {s.id: s for s in all_subs}
         sub_by_num = {s.subscriber_number: s for s in all_subs if s.subscriber_number}
-        s_nums = self.db.query(db_mod.SubscriberNumber).all()
-        snum_map = {sn.number: sn.subscriber for sn in s_nums if sn.subscriber}
+        missing_nums = [w.subscriber_number for w in winners if w.subscriber_number and w.subscriber_number not in sub_by_num]
+        snum_map = {}
+        if missing_nums:
+            sn_rows = self.db.query(db_mod.SubscriberNumber.number, db_mod.SubscriberNumber.subscriber_id).filter(
+                db_mod.SubscriberNumber.number.in_(missing_nums),
+                db_mod.SubscriberNumber.subscriber_id != None
+            ).all()
+            snum_map = {num: sub_by_id.get(sid) for num, sid in sn_rows if sid in sub_by_id}
         cats_map = {c.name: c for c in q_cats.all()}
 
         display_list = []
