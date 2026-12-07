@@ -1718,13 +1718,24 @@ async def staff_submit_payment(
 
         await manager.notify_subscriber(subscriber_id, "refresh_dashboard")
 
-        sms_msg = f"عزيزي {sub.name}، تم استلام مبلغ {amount} ريال بنجاح لحسابك رقم {sub.subscriber_number}. شكراً لك."
-        phone_number = sub.phone
-        if phone_number and not phone_number.startswith("+"):
-            phone_number = "+" + phone_number
+        staff_obj = db.get(db_mod.Staff, staff_id) if staff_id else None
+        staff_name = staff_obj.name if staff_obj else ""
+        sms_cfg = db_mod.get_payment_sms_settings(db)
+        sms_msg = db_mod.render_payment_sms_message(db, sub, amount, staff_name=staff_name)
+        raw_phone = (sub.phone or "").strip()
+        phone_number = ("+" + raw_phone) if (raw_phone and not raw_phone.startswith("+")) else raw_phone
         send_sms_notification(phone_number, sms_msg)
 
-        return JSONResponse(content={"success": True, "message": "تم تسجيل السداد بنجاح"})
+        return JSONResponse(content={
+            "success": True,
+            "message": "تم تسجيل السداد بنجاح",
+            "sms_prompt_enabled": bool(sms_cfg["prompt_enabled"] and raw_phone),
+            "sms_phone": raw_phone,
+            "sms_text": sms_msg,
+            "subscriber_name": sub.name or "",
+            "subscriber_number": sub.subscriber_number or "",
+            "amount": float(amount or 0.0),
+        })
     except PermissionError as e:
         return JSONResponse(status_code=401, content={"message": str(e)})
     except ValueError as e:
@@ -2816,6 +2827,46 @@ async def api_toggle_registration(request: Request, db: Session = Depends(get_db
         db.rollback()
         logger.exception("Toggle registration error: %s", e)
         return JSONResponse(status_code=500, content={"success": False, "error": "حدث خطأ داخلي أثناء تحديث حالة التسجيل"})
+
+
+@app.get("/api/admin/sms-template")
+async def api_get_sms_template(request: Request, db: Session = Depends(get_db)):
+    """جلب قالب رسالة السداد النصية وإعداد التفعيل للمدير فقط."""
+    if not _is_manager(request, db):
+        return JSONResponse(status_code=403, content={"success": False, "error": "صلاحية غير كافية - متاح للمدير فقط"})
+    cfg = db_mod.get_payment_sms_settings(db)
+    return JSONResponse(content={"success": True, **cfg})
+
+
+@app.post("/api/admin/sms-template")
+async def api_save_sms_template(request: Request, db: Session = Depends(get_db)):
+    """حفظ قالب رسالة السداد النصية وإعداد التفعيل للمدير فقط."""
+    if not _is_manager(request, db):
+        return JSONResponse(status_code=403, content={"success": False, "error": "صلاحية غير كافية - متاح للمدير فقط"})
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"success": False, "error": "بيانات غير صالحة"})
+
+    tpl = str(data.get("template") or "").strip() or db_mod.DEFAULT_PAYMENT_SMS_TEMPLATE
+    prompt_enabled = bool(data.get("prompt_enabled", True))
+
+    def _upsert(k, v):
+        row = db.query(db_mod.Setting).filter(db_mod.Setting.key == k).first()
+        if not row:
+            db.add(db_mod.Setting(key=k, value=v))
+        else:
+            row.value = v
+
+    _upsert("staff_payment_sms_template", tpl)
+    _upsert("staff_payment_sms_prompt_enabled", "1" if prompt_enabled else "0")
+    db.commit()
+    return JSONResponse(content={
+        "success": True,
+        "message": "تم حفظ إعدادات رسالة السداد النصية بنجاح",
+        "template": tpl,
+        "prompt_enabled": prompt_enabled,
+    })
 
 
 @app.post("/api/admin/generate-daily-payments")

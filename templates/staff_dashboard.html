@@ -918,6 +918,37 @@
                     </button>
                 </div>
 
+                <!-- إعدادات قالب رسالة تأكيد السداد النصية (SMS) للموظفين -->
+                <div class="admin-card" style="margin-bottom: 20px; border-right: 5px solid #059669;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+                        <div>
+                            <h3 style="margin:0;font-size:1.05rem;font-weight:800;color:#065f46;">📱 إعدادات رسالة تأكيد السداد النصية (SMS)</h3>
+                            <p style="margin:3px 0 0;font-size:0.83rem;color:var(--text-muted);">تحكم بمحتوى الرسالة التي تُجهَّز في هاتف الموظف بعد كل سداد، ويمكنك استخدام المتغيرات لإدراج بيانات المشترك تلقائياً.</p>
+                        </div>
+                        <label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;font-size:0.88rem;font-weight:800;color:#0f172a;">
+                            <input type="checkbox" id="sms-prompt-enabled-chk" checked style="width:18px;height:18px;accent-color:#059669;">
+                            تفعيل سؤال الموظف لإرسال SMS بعد السداد
+                        </label>
+                    </div>
+                    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;align-items:center;">
+                        <span style="font-size:0.8rem;font-weight:700;color:#475569;">إدراج متغير سريع:</span>
+                        <button type="button" class="btn-compact btn-outline" style="height:28px;padding:0 10px;font-size:0.78rem;" onclick="insertSmsTemplateVar('{name}')">{name} الاسم</button>
+                        <button type="button" class="btn-compact btn-outline" style="height:28px;padding:0 10px;font-size:0.78rem;" onclick="insertSmsTemplateVar('{amount}')">{amount} المبلغ</button>
+                        <button type="button" class="btn-compact btn-outline" style="height:28px;padding:0 10px;font-size:0.78rem;" onclick="insertSmsTemplateVar('{number}')">{number} رقم الحساب</button>
+                        <button type="button" class="btn-compact btn-outline" style="height:28px;padding:0 10px;font-size:0.78rem;" onclick="insertSmsTemplateVar('{category}')">{category} الفئة</button>
+                        <button type="button" class="btn-compact btn-outline" style="height:28px;padding:0 10px;font-size:0.78rem;" onclick="insertSmsTemplateVar('{staff}')">{staff} الموظف</button>
+                        <button type="button" class="btn-compact btn-outline" style="height:28px;padding:0 10px;font-size:0.78rem;" onclick="insertSmsTemplateVar('{date}')">{date} التاريخ</button>
+                    </div>
+                    <textarea id="sms-template-textarea" rows="3" style="width:100%;min-height:78px;padding:10px 12px;border:1.5px solid var(--border-soft);border-radius:10px;font-family:inherit;font-size:0.92rem;" placeholder="اكتب نص رسالة تأكيد السداد هنا..."></textarea>
+                    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:10px;">
+                        <span id="sms-template-status" style="font-size:0.82rem;font-weight:700;color:#059669;"></span>
+                        <div style="display:flex;gap:8px;">
+                            <button type="button" class="btn-compact btn-outline" onclick="resetSmsTemplateDefault()">↺ استعادة الافتراضي</button>
+                            <button type="button" class="btn-compact btn-primary" onclick="saveSmsTemplateSettings()">💾 حفظ قالب الرسالة</button>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Stats Cards Row -->
                 <div id="msg-stats-row" class="msg-stats-grid">
                     <div class="msg-stat-card stat-blue">
@@ -1265,9 +1296,42 @@
             </div>
         </div>
         {% endif %}
+
+        <!-- ── MODAL: Post-Payment SMS Prompt (All Staff) ── -->
+        <div id="staff-sms-prompt-modal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.72);backdrop-filter:blur(6px);z-index:99999;align-items:center;justify-content:center;padding:18px;">
+            <div style="background:#fff;border-radius:20px;box-shadow:0 24px 60px rgba(0,0,0,0.28);width:100%;max-width:480px;overflow:hidden;direction:rtl;">
+                <div style="padding:18px 22px;background:linear-gradient(135deg,#ecfdf5,#d1fae5);border-bottom:1.5px solid #a7f3d0;display:flex;align-items:center;justify-content:space-between;">
+                    <div style="display:flex;align-items:center;gap:10px;">
+                        <span style="font-size:1.7rem;">📱</span>
+                        <div>
+                            <h3 style="margin:0;font-size:1.08rem;font-weight:900;color:#065f46;">تم تسجيل السداد بنجاح ✅</h3>
+                            <p style="margin:2px 0 0;font-size:0.8rem;color:#047857;">هل تريد إرسال رسالة نصية (SMS) للمشترك؟</p>
+                        </div>
+                    </div>
+                    <button type="button" onclick="closeStaffSmsPrompt()" style="background:#fff;border:1px solid #a7f3d0;border-radius:50%;width:32px;height:32px;font-size:1rem;cursor:pointer;color:#065f46;">✕</button>
+                </div>
+                <div style="padding:18px 22px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:0.88rem;">
+                        <span><strong style="color:#475569;">المشترك:</strong> <span id="sms-prompt-sub-name" style="color:#0f172a;font-weight:800;">—</span></span>
+                        <span><strong style="color:#475569;">الهاتف:</strong> <span id="sms-prompt-phone" style="color:#059669;font-weight:800;direction:ltr;display:inline-block;">—</span></span>
+                    </div>
+                    <label style="display:block;font-size:0.82rem;font-weight:700;color:#475569;margin-bottom:6px;">معاينة نص الرسالة (يمكنك تعديله قبل الإرسال من هاتفك):</label>
+                    <textarea id="sms-prompt-preview" rows="3" style="width:100%;min-height:82px;padding:10px 12px;border:1.5px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:0.9rem;color:#0f172a;background:#fff;"></textarea>
+                    <div style="display:flex;flex-direction:column;gap:8px;margin-top:14px;">
+                        <a id="btn-open-sms-app" href="#" onclick="setTimeout(closeStaffSmsPrompt, 400);" style="display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:44px;border-radius:12px;background:linear-gradient(135deg,#10b981,#059669);color:#fff;font-weight:800;font-size:0.96rem;text-decoration:none;box-shadow:0 4px 14px rgba(16,185,129,0.3);">
+                            <span>💬</span> نعم، فتح تطبيق الرسائل وإرسالها
+                        </a>
+                        <div style="display:flex;gap:8px;">
+                            <button type="button" onclick="copyStaffSmsText()" class="btn-compact btn-outline" style="flex:1;height:40px;">📋 نسخ الرسالة</button>
+                            <button type="button" onclick="closeStaffSmsPrompt()" class="btn-compact btn-outline" style="flex:1;height:40px;">تخطي / إغلاق</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 
-    <script src="/static/js/staff_core.js?v=2.4"></script>
+    <script src="/static/js/staff_core.js?v=2.5"></script>
 
     {% if staff.role == 'مدير' %}
     <script id="categories-cycles-data" type="application/json">{{ categories_json | safe if categories_json else '[]' }}</script>
@@ -1294,7 +1358,7 @@
             }
         }
     </script>
-    <script src="/static/js/staff_draw.js?v=2.8"></script>
+    <script src="/static/js/staff_draw.js?v=2.9"></script>
     <script src="/static/js/staff_capital.js?v=1.1"></script>
     {% endif %}
     <!-- نظام تسجيل الخروج التلقائي عند عدم النشاط -->

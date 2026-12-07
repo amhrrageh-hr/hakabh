@@ -1804,3 +1804,51 @@ def get_public_registration_season(db):
     except Exception as e:
         print(f"Error in get_public_registration_season: {e}")
         return get_current_season(db), False
+
+
+DEFAULT_PAYMENT_SMS_TEMPLATE = (
+    "عزيزي {name}، تم استلام مبلغ {amount} ر.ي بنجاح لحسابك رقم {number} ({category}) في هكبة المليون. شكراً لك."
+)
+
+
+def get_payment_sms_settings(db) -> dict:
+    """قراءة إعدادات قالب رسالة تأكيد السداد النصية وتفعيل سؤال الموظف."""
+    keys = ["staff_payment_sms_template", "staff_payment_sms_prompt_enabled"]
+    try:
+        rows = db.query(Setting).filter(Setting.key.in_(keys)).all()
+        s_map = {r.key: r.value for r in rows}
+    except Exception:
+        s_map = {}
+
+    tpl = str(s_map.get("staff_payment_sms_template") or "").strip() or DEFAULT_PAYMENT_SMS_TEMPLATE
+    enabled_raw = str(s_map.get("staff_payment_sms_prompt_enabled", "1") or "1").strip().lower()
+    prompt_enabled = enabled_raw not in ("0", "false", "no", "off")
+    return {
+        "template": tpl,
+        "prompt_enabled": prompt_enabled,
+        "default_template": DEFAULT_PAYMENT_SMS_TEMPLATE,
+    }
+
+
+def render_payment_sms_message(db, sub, amount: float, staff_name: str = "") -> str:
+    """تعبئة قالب رسالة السداد ببيانات المشترك والمبلغ بشكل آمن."""
+    cfg = get_payment_sms_settings(db)
+    tpl = cfg["template"]
+    try:
+        amt_float = float(amount or 0.0)
+        amt_str = f"{amt_float:,.0f}" if amt_float.is_integer() else f"{amt_float:,.2f}"
+    except Exception:
+        amt_str = str(amount)
+
+    replacements = {
+        "{name}": str(getattr(sub, "name", "") or "المشترك"),
+        "{amount}": amt_str,
+        "{number}": str(getattr(sub, "subscriber_number", "") or "-"),
+        "{category}": str(getattr(sub, "category", "") or "-"),
+        "{staff}": str(staff_name or "الإدارة"),
+        "{date}": datetime.datetime.now().strftime("%Y-%m-%d"),
+    }
+    out = tpl
+    for k, v in replacements.items():
+        out = out.replace(k, v)
+    return out
