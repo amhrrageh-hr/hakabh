@@ -125,7 +125,8 @@
     <!-- الشريط العلوي -->
     <nav
         class="sticky top-0 z-50 bg-[var(--bg-dark)] border-b border-[var(--border)] px-3 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-y-3">
-        <div class="flex items-center gap-2 sm:gap-3">
+        <div onclick="showTab('home')" role="button" tabindex="0"
+            class="flex items-center gap-2 sm:gap-3 cursor-pointer hover:opacity-90 transition-opacity">
             <div
                 class="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-gradient-to-tr from-[var(--primary)] to-[#facc15] flex items-center justify-center shadow-lg shadow-gold/20 shrink-0">
                 <svg class="w-5 h-5 sm:w-6 sm:h-6 text-[var(--bg-dark)]" fill="none" stroke="currentColor"
@@ -144,13 +145,32 @@
                 class="pb-1 transition-colors hover:text-[var(--primary)]">كيف تعمل</button>
             <button onclick="showTab('categories')" id="tab-categories"
                 class="pb-1 transition-colors hover:text-[var(--primary)]">الفئات</button>
+            <button onclick="showTerms()"
+                class="pb-1 transition-colors hover:text-[var(--primary)]">الشروط والأحكام</button>
         </div>
         <div class="flex items-center gap-2 sm:gap-4">
+            {% if is_logged_in %}
+            <a href="/million-hakbah"
+                class="text-white hover:text-[var(--primary)] transition-colors text-xs sm:text-base font-medium whitespace-nowrap">لوحة
+                التحكم</a>
+            {% else %}
             <a href="/login"
                 class="text-white hover:text-[var(--primary)] transition-colors text-xs sm:text-base font-medium whitespace-nowrap">دخول
                 المشتركين</a>
+            {% endif %}
             <button onclick="scrollToRegistration()"
                 class="bg-[var(--primary)] text-[var(--bg-dark)] px-3 py-1.5 sm:px-5 sm:py-2 rounded-lg text-xs sm:text-base font-bold hover:brightness-110 transition-all whitespace-nowrap">الانضمام</button>
+        </div>
+        <!-- قائمة التنقل للجوال -->
+        <div class="md:hidden w-full flex items-center justify-center gap-5 pt-2 border-t border-white/10 text-xs">
+            <button onclick="showTab('home')" id="mobile-tab-home"
+                class="pb-1 transition-colors hover:text-[var(--primary)] active-tab">الرئيسية</button>
+            <button onclick="showTab('how-it-works')" id="mobile-tab-how-it-works"
+                class="pb-1 transition-colors hover:text-[var(--primary)]">كيف تعمل</button>
+            <button onclick="showTab('categories')" id="mobile-tab-categories"
+                class="pb-1 transition-colors hover:text-[var(--primary)]">الفئات</button>
+            <button onclick="showTerms()"
+                class="pb-1 transition-colors hover:text-[var(--primary)]">الشروط</button>
         </div>
     </nav>
 
@@ -241,7 +261,7 @@
     <section id="content-how-it-works" class="tab-content px-6 py-20 max-w-6xl mx-auto">
         <div class="text-center mb-16">
             <p class="gold-text text-sm font-bold uppercase mb-2">الية العمل</p>
-            <h2 class="text-4xl font-extrabold mb-4 text-white">من التسجيل الى الحسب</h2>
+            <h2 class="text-4xl font-extrabold mb-4 text-white">من التسجيل إلى السحب</h2>
             <p class="greenish-white text-sm">سبع خطوات تنقلك من مدخر فرد الى عضو في منظومة مالية متكاملة</p>
         </div>
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -316,10 +336,32 @@
         </div>
     </section>
 
+    <!-- تذييل الصفحة -->
+    <footer class="border-t border-white/10 bg-black/20 mt-12 px-6 py-10">
+        <div class="max-w-6xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6 text-center md:text-right">
+            <div>
+                <h3 class="gold-text font-extrabold text-lg mb-1">هكبة المليون الأسبوعية</h3>
+                <p class="text-xs greenish-white opacity-70">منظومة ادخار رقمية منظمة — طريقك نحو الادخار الأمثل.</p>
+                <p class="text-[11px] text-white/50 mt-2">للدعم والاستفسار: يرجى التواصل مع إدارة هكبة المليون عبر القنوات الرسمية المعتمدة.</p>
+            </div>
+            <div class="flex flex-wrap items-center justify-center gap-4 text-xs font-medium">
+                <button onclick="showTab('home')" class="text-white/75 hover:text-[var(--primary)] transition-colors">الرئيسية</button>
+                <button onclick="showTab('how-it-works')" class="text-white/75 hover:text-[var(--primary)] transition-colors">كيف تعمل</button>
+                <button onclick="showTab('categories')" class="text-white/75 hover:text-[var(--primary)] transition-colors">الفئات</button>
+                <button onclick="showTerms()" class="text-white/75 hover:text-[var(--primary)] transition-colors">الشروط والأحكام</button>
+                {% if is_logged_in %}
+                <a href="/million-hakbah" class="gold-text hover:underline font-bold">لوحة التحكم</a>
+                {% else %}
+                <a href="/login" class="gold-text hover:underline font-bold">دخول المشتركين</a>
+                {% endif %}
+            </div>
+        </div>
+    </footer>
+
     <!-- نافذة التسجيل -->
     <div id="registration-section"
         class="hidden fixed inset-0 z-[100] bg-black/95 backdrop-blur-md overflow-y-auto p-4 flex items-center justify-center">
-        <div class="max-w-xl w-full glass-panel rounded-[2rem] p-10 relative shadow-2xl border border-white/5">
+        <div id="reg-form-card" class="max-w-xl w-full glass-panel rounded-[2rem] p-10 relative shadow-2xl border border-white/5">
             <button onclick="closeRegistration()"
                 class="absolute top-6 left-6 text-white/30 hover:text-white transition-colors text-2xl">&times;</button>
 
@@ -421,7 +463,7 @@
                     <input type="hidden" name="category_id" id="selected_cat_id">
                     <div class="grid grid-cols-1 gap-4 max-h-[350px] overflow-y-auto pr-2 custom-scrollbar">
                         {% for cat in categories %}
-                        <div onclick="selectCategory('{{ cat.id }}', this)"
+                        <div onclick="selectCategory('{{ cat.id }}', this)" data-cat-id="{{ cat.id }}"
                             class="cat-card bg-black/20 border border-white/5 p-5 rounded-2xl cursor-pointer hover:border-[#d4af37] transition-all group relative overflow-hidden">
                             <div class="flex justify-between items-center relative z-10">
                                 <div>
@@ -484,7 +526,67 @@
             </div>
             {% endif %}
         </div>
+
+        <!-- بطاقة نجاح التسجيل -->
+        <div id="reg-success-card" class="hidden max-w-xl w-full glass-panel rounded-[2rem] p-10 relative shadow-2xl border border-white/5 text-center animate-fade-in">
+            <div class="relative mx-auto mb-8" style="width:100px;height:100px;">
+                <div class="absolute inset-0 rounded-full bg-green-500/10 animate-ping" style="animation-duration:2s;"></div>
+                <div class="absolute inset-0 rounded-full bg-green-500/20 flex items-center justify-center">
+                    <svg class="w-14 h-14 text-green-400 success-checkmark" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                        <circle cx="12" cy="12" r="10" stroke-width="1.5" class="opacity-30"/>
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M7 13l3 3 7-7" class="check-path"/>
+                    </svg>
+                </div>
+            </div>
+
+            <h2 class="text-3xl font-black text-white mb-2">تم التسجيل بنجاح! 🎉</h2>
+            <p class="greenish-white text-sm opacity-70 mb-8">لقد انضممت رسمياً إلى منظومة هكبة المليون</p>
+
+            <div class="bg-black/30 rounded-2xl border border-white/10 p-6 mb-8 text-right space-y-4">
+                <div class="flex justify-between items-center border-b border-white/5 pb-3">
+                    <span class="text-white/40 text-xs">الاسم</span>
+                    <span id="success-name" class="text-white font-bold">---</span>
+                </div>
+                <div class="flex justify-between items-center border-b border-white/5 pb-3">
+                    <span class="text-white/40 text-xs">الفئة المختارة</span>
+                    <span id="success-cat" class="gold-text font-bold">---</span>
+                </div>
+                <div class="flex justify-between items-center">
+                    <span class="text-white/40 text-xs">رقمك الدائم</span>
+                    <span id="success-num" class="w-10 h-10 rounded-full bg-gradient-to-tr from-[var(--primary)] to-[#facc15] text-[var(--bg-dark)] font-black flex items-center justify-center text-lg shadow-lg">--</span>
+                </div>
+            </div>
+
+            <div class="bg-amber-900/20 border border-amber-500/20 rounded-xl p-4 mb-8">
+                <div class="flex items-start gap-3 text-right">
+                    <svg class="w-5 h-5 text-amber-400 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                    <p class="text-amber-300 text-xs leading-relaxed">طلبك قيد المراجعة من الإدارة. بادر بتسديد أول قسط عبر التواصل مع الإدارة ليتم قبولك في المنظومة.</p>
+                </div>
+            </div>
+
+            <div class="flex flex-col gap-3">
+                <a href="/login" class="btn-gold block py-3.5 text-base font-bold rounded-xl">
+                    دخول حسابي
+                </a>
+                <button type="button" onclick="goHome()" class="py-3.5 border border-white/10 text-white/50 rounded-xl font-bold hover:bg-white/5 transition-all text-sm">
+                    العودة للصفحة الرئيسية <span id="home-countdown" class="gold-text font-black">(10)</span>
+                </button>
+            </div>
+        </div>
     </div>
+
+    <style>
+        .check-path {
+            stroke-dasharray: 30;
+            stroke-dashoffset: 30;
+            animation: draw-check 0.6s ease-out 0.3s forwards;
+        }
+        @keyframes draw-check {
+            to { stroke-dashoffset: 0; }
+        }
+    </style>
 
     <script>
         function goToStep(step) {
@@ -580,14 +682,38 @@
                 document.getElementById('content-' + tabId).classList.remove('hidden');
             }
 
-            document.getElementById('tab-' + tabId).classList.add('active-tab');
+            const desktopTab = document.getElementById('tab-' + tabId);
+            if (desktopTab) desktopTab.classList.add('active-tab');
+            const mobileTab = document.getElementById('mobile-tab-' + tabId);
+            if (mobileTab) mobileTab.classList.add('active-tab');
             window.scrollTo({ top: 0, behavior: 'smooth' });
         }
         function scrollToRegistration(catId) {
+            const formCard = document.getElementById('reg-form-card');
+            const successCard = document.getElementById('reg-success-card');
+            if (formCard) formCard.classList.remove('hidden');
+            if (successCard) successCard.classList.add('hidden');
+            if (countdownTimer) {
+                clearInterval(countdownTimer);
+                countdownTimer = null;
+            }
+            const msgEl = document.getElementById('msg');
+            if (msgEl) msgEl.innerText = '';
+            const submitBtn = document.getElementById('submit-btn');
+            if (submitBtn) {
+                submitBtn.innerHTML = 'تأكيد وانضمام';
+            }
+
             document.getElementById('registration-section').classList.remove('hidden');
             goToStep(1);
             if (catId) {
                 document.getElementById('selected_cat_id').value = catId;
+                document.getElementById('selected_num_id').value = '';
+                document.querySelectorAll('.cat-card').forEach(c => {
+                    const isMatch = c.getAttribute('data-cat-id') === String(catId);
+                    c.classList.toggle('border-[#d4af37]', isMatch);
+                    c.classList.toggle('bg-[#d4af37]/10', isMatch);
+                });
                 loadNumbersGrid(catId);
                 // We don't jump to step 3 automatically to let user see their name/phone step 1 first
             }
@@ -672,74 +798,36 @@
         });
 
         function showSuccessScreen(name, category, number) {
-            // إخفاء نافذة التسجيل الحالية وعرض شاشة النجاح
-            const regSection = document.getElementById('registration-section');
-            regSection.innerHTML = `
-            <div class="max-w-xl w-full glass-panel rounded-[2rem] p-10 relative shadow-2xl border border-white/5 text-center animate-fade-in">
-                <!-- دائرة النجاح -->
-                <div class="relative mx-auto mb-8" style="width:100px;height:100px;">
-                    <div class="absolute inset-0 rounded-full bg-green-500/10 animate-ping" style="animation-duration:2s;"></div>
-                    <div class="absolute inset-0 rounded-full bg-green-500/20 flex items-center justify-center">
-                        <svg class="w-14 h-14 text-green-400 success-checkmark" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-                            <circle cx="12" cy="12" r="10" stroke-width="1.5" class="opacity-30"/>
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M7 13l3 3 7-7" class="check-path"/>
-                        </svg>
-                    </div>
-                </div>
+            const formCard = document.getElementById('reg-form-card');
+            const successCard = document.getElementById('reg-success-card');
+            const nameEl = document.getElementById('success-name');
+            const catEl = document.getElementById('success-cat');
+            const numEl = document.getElementById('success-num');
 
-                <h2 class="text-3xl font-black text-white mb-2">تم التسجيل بنجاح! 🎉</h2>
-                <p class="greenish-white text-sm opacity-70 mb-8">لقد انضممت رسمياً إلى منظومة هكبة المليون</p>
+            if (nameEl) nameEl.textContent = name || '---';
+            if (catEl) catEl.textContent = category || '---';
+            if (numEl) numEl.textContent = number || '--';
 
-                <!-- بطاقة معلومات الاشتراك -->
-                <div class="bg-black/30 rounded-2xl border border-white/10 p-6 mb-8 text-right space-y-4">
-                    <div class="flex justify-between items-center border-b border-white/5 pb-3">
-                        <span class="text-white/40 text-xs">الاسم</span>
-                        <span class="text-white font-bold">${name}</span>
-                    </div>
-                    <div class="flex justify-between items-center border-b border-white/5 pb-3">
-                        <span class="text-white/40 text-xs">الفئة المختارة</span>
-                        <span class="gold-text font-bold">${category}</span>
-                    </div>
-                    <div class="flex justify-between items-center">
-                        <span class="text-white/40 text-xs">رقمك الدائم</span>
-                        <span class="w-10 h-10 rounded-full bg-gradient-to-tr from-[var(--primary)] to-[#facc15] text-[var(--bg-dark)] font-black flex items-center justify-center text-lg shadow-lg">${number}</span>
-                    </div>
-                </div>
+            if (formCard) formCard.classList.add('hidden');
+            if (successCard) successCard.classList.remove('hidden');
 
-                <!-- رسالة الانتظار -->
-                <div class="bg-amber-900/20 border border-amber-500/20 rounded-xl p-4 mb-8">
-                    <div class="flex items-start gap-3 text-right">
-                        <svg class="w-5 h-5 text-amber-400 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                        </svg>
-                        <p class="text-amber-300 text-xs leading-relaxed">طلبك قيد المراجعة من الإدارة. بادر بتسديد أول قسط عبر التواصل مع الإدارة ليتم قبولك في المنظومة.</p>
-                    </div>
-                </div>
+            const regForm = document.getElementById('regForm');
+            if (regForm) regForm.reset();
+            const submitBtn = document.getElementById('submit-btn');
+            if (submitBtn) {
+                submitBtn.disabled = true;
+                submitBtn.classList.add('opacity-30', 'cursor-not-allowed');
+                submitBtn.innerHTML = 'تأكيد وانضمام';
+            }
 
-                <!-- أزرار الإجراء -->
-                <div class="flex flex-col gap-3">
-                    <a href="/login" class="btn-gold block py-3.5 text-base font-bold rounded-xl">
-                        دخول حسابي
-                    </a>
-                    <button onclick="goHome()" class="py-3.5 border border-white/10 text-white/50 rounded-xl font-bold hover:bg-white/5 transition-all text-sm">
-                        العودة للصفحة الرئيسية <span id="home-countdown" class="gold-text font-black">(10)</span>
-                    </button>
-                </div>
-            </div>
-            <style>
-                .check-path {
-                    stroke-dasharray: 30;
-                    stroke-dashoffset: 30;
-                    animation: draw-check 0.6s ease-out 0.3s forwards;
-                }
-                @keyframes draw-check {
-                    to { stroke-dashoffset: 0; }
-                }
-            </style>`;
             startHomeCountdown();
         }
 
         function goHome() {
+            if (countdownTimer) {
+                clearInterval(countdownTimer);
+                countdownTimer = null;
+            }
             closeRegistration();
             document.getElementById('registration-section').classList.add('hidden');
             showTab('home');
@@ -747,13 +835,20 @@
 
         let countdownTimer = null;
         function startHomeCountdown() {
+            if (countdownTimer) {
+                clearInterval(countdownTimer);
+                countdownTimer = null;
+            }
             let count = 10;
+            const el = document.getElementById('home-countdown');
+            if (el) el.innerText = '(' + count + ')';
             countdownTimer = setInterval(() => {
                 count--;
-                const el = document.getElementById('home-countdown');
-                if (el) el.innerText = '(' + count + ')';
+                const countdownEl = document.getElementById('home-countdown');
+                if (countdownEl) countdownEl.innerText = '(' + count + ')';
                 if (count <= 0) {
                     clearInterval(countdownTimer);
+                    countdownTimer = null;
                     goHome();
                 }
             }, 1000);

@@ -381,12 +381,15 @@ async def read_registration(request: Request, db: Session = Depends(get_db)):
     # تسجيل زيارة الموقع
     log_site_visit(db, page="/", request=request)
 
+    is_logged_in = bool(request.session.get("sub_id") or request.session.get("staff_id"))
+
     return templates.TemplateResponse(request=request, name="registration.html", context={
         "request": request, 
         "is_open": is_open,
         "categories": categories,
         "current_season": public_season,
         "is_early_registration": is_early_registration,
+        "is_logged_in": is_logged_in,
     })
 
 @app.get("/api/numbers/{cat_id}")

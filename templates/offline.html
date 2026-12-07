@@ -50,7 +50,10 @@
     <div class="offline-card">
         <h1>أنت الآن بدون اتصال</h1>
         <p>لا يمكن الوصول إلى هذه الصفحة عبر الإنترنت الآن. إذا كانت الصفحة قد زُوّرت مسبقاً، فستُعرض هنا. حاول إعادة التحميل بعد الاتصال بالإنترنت.</p>
-        <button onclick="window.location.reload()">إعادة المحاولة</button>
+        <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;">
+            <button onclick="window.location.reload()">إعادة المحاولة</button>
+            <a href="/" style="display:inline-flex;align-items:center;justify-content:center;padding:12px 22px;border-radius:10px;border:1px solid #d1d5db;color:#374151;text-decoration:none;font-size:1rem;">الصفحة الرئيسية</a>
+        </div>
     </div>
 </body>
 </html>
