@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>هكبة المليون</title>
+    <title>هكبة المليون الاسبوعية</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
     <link rel="manifest" href="/static/manifest.json">
@@ -145,8 +145,8 @@
                 class="pb-1 transition-colors hover:text-[var(--primary)]">كيف تعمل</button>
             <button onclick="showTab('categories')" id="tab-categories"
                 class="pb-1 transition-colors hover:text-[var(--primary)]">الفئات</button>
-            <button onclick="showTerms()"
-                class="pb-1 transition-colors hover:text-[var(--primary)]">الشروط والأحكام</button>
+            <button onclick="showTerms()" class="pb-1 transition-colors hover:text-[var(--primary)]">الشروط
+                والأحكام</button>
         </div>
         <div class="flex items-center gap-2 sm:gap-4">
             {% if is_logged_in %}
@@ -169,8 +169,7 @@
                 class="pb-1 transition-colors hover:text-[var(--primary)]">كيف تعمل</button>
             <button onclick="showTab('categories')" id="mobile-tab-categories"
                 class="pb-1 transition-colors hover:text-[var(--primary)]">الفئات</button>
-            <button onclick="showTerms()"
-                class="pb-1 transition-colors hover:text-[var(--primary)]">الشروط</button>
+            <button onclick="showTerms()" class="pb-1 transition-colors hover:text-[var(--primary)]">الشروط</button>
         </div>
     </nav>
 
@@ -338,7 +337,8 @@
 
     <!-- تذييل الصفحة -->
     <footer class="border-t border-white/10 bg-black/20 mt-12 px-6 py-10">
-        <div class="max-w-6xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6 text-center md:text-right">
+        <div
+            class="max-w-6xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6 text-center md:text-right">
             <div>
                 <h3 class="gold-text font-extrabold text-lg mb-1">هكبة المليون الأسبوعية</h3>
                 <p class="text-xs greenish-white opacity-70">منظومة ادخار رقمية منظمة — طريقك نحو الادخار الأمثل.</p>
@@ -346,14 +346,19 @@
                     للدعم والاستفسار:
                     <a href="tel:782661513" dir="ltr" class="gold-text font-bold hover:underline mx-1">782661513</a>
                     <span class="text-white/30">|</span>
-                    <a href="https://wa.me/967782661513" target="_blank" rel="noopener noreferrer" class="text-emerald-300 font-bold hover:underline mx-1">واتساب</a>
+                    <a href="https://wa.me/967782661513" target="_blank" rel="noopener noreferrer"
+                        class="text-emerald-300 font-bold hover:underline mx-1">واتساب</a>
                 </p>
             </div>
             <div class="flex flex-wrap items-center justify-center gap-4 text-xs font-medium">
-                <button onclick="showTab('home')" class="text-white/75 hover:text-[var(--primary)] transition-colors">الرئيسية</button>
-                <button onclick="showTab('how-it-works')" class="text-white/75 hover:text-[var(--primary)] transition-colors">كيف تعمل</button>
-                <button onclick="showTab('categories')" class="text-white/75 hover:text-[var(--primary)] transition-colors">الفئات</button>
-                <button onclick="showTerms()" class="text-white/75 hover:text-[var(--primary)] transition-colors">الشروط والأحكام</button>
+                <button onclick="showTab('home')"
+                    class="text-white/75 hover:text-[var(--primary)] transition-colors">الرئيسية</button>
+                <button onclick="showTab('how-it-works')"
+                    class="text-white/75 hover:text-[var(--primary)] transition-colors">كيف تعمل</button>
+                <button onclick="showTab('categories')"
+                    class="text-white/75 hover:text-[var(--primary)] transition-colors">الفئات</button>
+                <button onclick="showTerms()" class="text-white/75 hover:text-[var(--primary)] transition-colors">الشروط
+                    والأحكام</button>
                 {% if is_logged_in %}
                 <a href="/million-hakbah" class="gold-text hover:underline font-bold">لوحة التحكم</a>
                 {% else %}
@@ -366,7 +371,8 @@
     <!-- نافذة التسجيل -->
     <div id="registration-section"
         class="hidden fixed inset-0 z-[100] bg-black/95 backdrop-blur-md overflow-y-auto p-4 flex items-center justify-center">
-        <div id="reg-form-card" class="max-w-xl w-full glass-panel rounded-[2rem] p-10 relative shadow-2xl border border-white/5">
+        <div id="reg-form-card"
+            class="max-w-xl w-full glass-panel rounded-[2rem] p-10 relative shadow-2xl border border-white/5">
             <button onclick="closeRegistration()"
                 class="absolute top-6 left-6 text-white/30 hover:text-white transition-colors text-2xl">&times;</button>
 
@@ -533,13 +539,17 @@
         </div>
 
         <!-- بطاقة نجاح التسجيل -->
-        <div id="reg-success-card" class="hidden max-w-xl w-full glass-panel rounded-[2rem] p-10 relative shadow-2xl border border-white/5 text-center animate-fade-in">
+        <div id="reg-success-card"
+            class="hidden max-w-xl w-full glass-panel rounded-[2rem] p-10 relative shadow-2xl border border-white/5 text-center animate-fade-in">
             <div class="relative mx-auto mb-8" style="width:100px;height:100px;">
-                <div class="absolute inset-0 rounded-full bg-green-500/10 animate-ping" style="animation-duration:2s;"></div>
+                <div class="absolute inset-0 rounded-full bg-green-500/10 animate-ping" style="animation-duration:2s;">
+                </div>
                 <div class="absolute inset-0 rounded-full bg-green-500/20 flex items-center justify-center">
-                    <svg class="w-14 h-14 text-green-400 success-checkmark" viewBox="0 0 24 24" fill="none" stroke="currentColor">
-                        <circle cx="12" cy="12" r="10" stroke-width="1.5" class="opacity-30"/>
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M7 13l3 3 7-7" class="check-path"/>
+                    <svg class="w-14 h-14 text-green-400 success-checkmark" viewBox="0 0 24 24" fill="none"
+                        stroke="currentColor">
+                        <circle cx="12" cy="12" r="10" stroke-width="1.5" class="opacity-30" />
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M7 13l3 3 7-7"
+                            class="check-path" />
                     </svg>
                 </div>
             </div>
@@ -558,19 +568,23 @@
                 </div>
                 <div class="flex justify-between items-center">
                     <span class="text-white/40 text-xs">رقمك الدائم</span>
-                    <span id="success-num" class="w-10 h-10 rounded-full bg-gradient-to-tr from-[var(--primary)] to-[#facc15] text-[var(--bg-dark)] font-black flex items-center justify-center text-lg shadow-lg">--</span>
+                    <span id="success-num"
+                        class="w-10 h-10 rounded-full bg-gradient-to-tr from-[var(--primary)] to-[#facc15] text-[var(--bg-dark)] font-black flex items-center justify-center text-lg shadow-lg">--</span>
                 </div>
             </div>
 
             <div class="bg-amber-900/20 border border-amber-500/20 rounded-xl p-4 mb-8">
                 <div class="flex items-start gap-3 text-right">
-                    <svg class="w-5 h-5 text-amber-400 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    <svg class="w-5 h-5 text-amber-400 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24"
+                        stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                     </svg>
                     <p class="text-amber-300 text-xs leading-relaxed">
                         طلبك قيد المراجعة من الإدارة. بادر بتسديد أول قسط عبر التواصل مع الإدارة على الرقم
                         <a href="tel:782661513" dir="ltr" class="gold-text font-bold underline mx-1">782661513</a>
-                        (<a href="https://wa.me/967782661513" target="_blank" rel="noopener noreferrer" class="text-emerald-300 font-bold underline">واتساب</a>)
+                        (<a href="https://wa.me/967782661513" target="_blank" rel="noopener noreferrer"
+                            class="text-emerald-300 font-bold underline">واتساب</a>)
                         ليتم قبولك في المنظومة.
                     </p>
                 </div>
@@ -580,7 +594,8 @@
                 <a href="/login" class="btn-gold block py-3.5 text-base font-bold rounded-xl">
                     دخول حسابي
                 </a>
-                <button type="button" onclick="goHome()" class="py-3.5 border border-white/10 text-white/50 rounded-xl font-bold hover:bg-white/5 transition-all text-sm">
+                <button type="button" onclick="goHome()"
+                    class="py-3.5 border border-white/10 text-white/50 rounded-xl font-bold hover:bg-white/5 transition-all text-sm">
                     العودة للصفحة الرئيسية <span id="home-countdown" class="gold-text font-black">(10)</span>
                 </button>
             </div>
@@ -593,8 +608,11 @@
             stroke-dashoffset: 30;
             animation: draw-check 0.6s ease-out 0.3s forwards;
         }
+
         @keyframes draw-check {
-            to { stroke-dashoffset: 0; }
+            to {
+                stroke-dashoffset: 0;
+            }
         }
     </style>
 
