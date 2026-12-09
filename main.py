@@ -383,6 +383,37 @@ async def read_registration(request: Request, db: Session = Depends(get_db)):
 
     is_logged_in = bool(request.session.get("sub_id") or request.session.get("staff_id"))
 
+    # حساب مبلغ القرعة الأسبوعية الصافي لكل فئة بعد خصم مخصص التشغيل (بطاقات الصفحة الرئيسية)
+    _op_fee_by_name = {
+        "العادية": 6500.0,
+        "البرونزية": 10000.0,
+        "الفضية": 20000.0,
+        "الذهبية": 29000.0,
+        "الماسية": 40000.0,
+    }
+    _op_fee_by_amount = {
+        500: 6500.0,
+        1000: 10000.0,
+        2000: 20000.0,
+        3000: 29000.0,
+        5000: 40000.0,
+    }
+    category_weekly_draw = {}
+    for c in categories:
+        prize_val = float(c.prize_amount or 0.0)
+        cat_name = (c.name or "").strip()
+        op_fee = 0.0
+        for key_name, fee_val in _op_fee_by_name.items():
+            if key_name in cat_name:
+                op_fee = fee_val
+                break
+        if op_fee == 0.0:
+            op_fee = _op_fee_by_amount.get(int(round(float(c.amount or 0.0))), 0.0)
+        category_weekly_draw[c.id] = {
+            "operating_fee": op_fee,
+            "net_amount": max(0.0, prize_val - op_fee),
+        }
+
     return templates.TemplateResponse(request=request, name="registration.html", context={
         "request": request, 
         "is_open": is_open,
@@ -390,6 +421,7 @@ async def read_registration(request: Request, db: Session = Depends(get_db)):
         "current_season": public_season,
         "is_early_registration": is_early_registration,
         "is_logged_in": is_logged_in,
+        "category_weekly_draw": category_weekly_draw,
     })
 
 @app.get("/api/numbers/{cat_id}")

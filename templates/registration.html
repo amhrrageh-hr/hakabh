@@ -468,10 +468,16 @@
                 <p class="greenish-white text-sm mb-4">( ريال يمني / يومياً )</p>
 
                 {% if cat.prize_amount and cat.prize_amount > 0 %}
+                {% set draw_info = category_weekly_draw.get(cat.id) if category_weekly_draw else None %}
+                {% set net_draw = draw_info.net_amount if draw_info else cat.prize_amount %}
+                {% set op_fee = draw_info.operating_fee if draw_info else 0 %}
                 <div class="w-full bg-[#d4af37]/10 rounded-xl p-3 mb-6 border border-[#d4af37]/20">
-                    <p class="text-[11px] text-[#d4af37] mb-1">الجائزة المستهدفة</p>
-                    <p class="text-xl font-bold text-white">{{ "{:,.0f}".format(cat.prize_amount) }} <span
+                    <p class="text-[11px] text-[#d4af37] mb-1">مبلغ القرعة الأسبوعية</p>
+                    <p class="text-xl font-bold text-white">{{ "{:,.0f}".format(net_draw) }} <span
                             class="text-xs font-normal opacity-70">ريال</span></p>
+                    {% if op_fee and op_fee > 0 %}
+                    <p class="text-[10px] text-white/60 mt-1">صافي بعد خصم مخصص التشغيل ({{ "{:,.0f}".format(op_fee) }} ريال)</p>
+                    {% endif %}
                 </div>
                 {% else %}
                 <div class="mb-6"></div>
