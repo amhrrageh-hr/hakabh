@@ -152,6 +152,60 @@
             });
         }
 
+        function _buildSmsUri(phone, bodyText) {
+            const cleanPhone = String(phone || '').replace(/[^\d+]/g, '');
+            const ua = navigator.userAgent || '';
+            const isIOS = /iPad|iPhone|iPod/i.test(ua) && !window.MSStream;
+            const sep = isIOS ? '&' : '?';
+            return `sms:${cleanPhone}${sep}body=${encodeURIComponent(bodyText || '')}`;
+        }
+
+        function _refreshSmsHref() {
+            const btn = document.getElementById('btn-open-sms-app');
+            const preview = document.getElementById('sms-prompt-preview');
+            const phoneEl = document.getElementById('sms-prompt-phone');
+            if (btn && preview && phoneEl) {
+                btn.href = _buildSmsUri(phoneEl.dataset.rawPhone || phoneEl.textContent, preview.value);
+            }
+        }
+
+        window.openStaffSmsPrompt = function (data) {
+            const modal = document.getElementById('staff-sms-prompt-modal');
+            if (!modal || !data || !data.sms_phone) return;
+            const nameEl = document.getElementById('sms-prompt-sub-name');
+            const phoneEl = document.getElementById('sms-prompt-phone');
+            const previewEl = document.getElementById('sms-prompt-preview');
+            if (nameEl) nameEl.textContent = data.subscriber_name || 'المشترك';
+            if (phoneEl) {
+                phoneEl.textContent = data.sms_phone;
+                phoneEl.dataset.rawPhone = data.sms_phone;
+            }
+            if (previewEl) {
+                previewEl.value = data.sms_text || '';
+                previewEl.oninput = _refreshSmsHref;
+            }
+            _refreshSmsHref();
+            modal.style.display = 'flex';
+        };
+
+        window.closeStaffSmsPrompt = function () {
+            const modal = document.getElementById('staff-sms-prompt-modal');
+            if (modal) modal.style.display = 'none';
+        };
+
+        window.copyStaffSmsText = async function () {
+            const previewEl = document.getElementById('sms-prompt-preview');
+            if (!previewEl) return;
+            try {
+                await navigator.clipboard.writeText(previewEl.value);
+                showAlert('تم نسخ نص الرسالة إلى الحافظة ✅', 'success');
+            } catch (e) {
+                previewEl.select();
+                document.execCommand('copy');
+                showAlert('تم نسخ نص الرسالة ✅', 'success');
+            }
+        };
+
         async function sendPayment(payload) {
             const formData = new FormData();
             formData.append('subscriber_id', payload.subscriber_id);
@@ -254,6 +308,9 @@
                         subSel.innerHTML = '<option value="">-- اختر مشترك --</option>';
                         const duesBox = document.getElementById('sub-dues-info');
                         if (duesBox) duesBox.style.display = 'none';
+                        if (data.sms_prompt_enabled && data.sms_phone) {
+                            openStaffSmsPrompt(data);
+                        }
                         await syncPendingPayments();
                     } else {
                         if (!navigator.onLine) {

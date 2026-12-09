@@ -1588,7 +1588,65 @@
         let allMsgData = [];
         let editingMsgId = null;
 
+        let _defaultPaymentSmsTpl = 'عزيزي {name}، تم استلام مبلغ {amount} ر.ي بنجاح لحسابك رقم {number} ({category}) في هكبة المليون. شكراً لك.';
+
+        async function loadSmsTemplateSettings() {
+            const txtEl = document.getElementById('sms-template-textarea');
+            const chkEl = document.getElementById('sms-prompt-enabled-chk');
+            if (!txtEl) return;
+            try {
+                const res = await fetch('/api/admin/sms-template');
+                if (!res.ok) return;
+                const data = await res.json();
+                if (data.default_template) _defaultPaymentSmsTpl = data.default_template;
+                txtEl.value = data.template || _defaultPaymentSmsTpl;
+                if (chkEl) chkEl.checked = (data.prompt_enabled !== false);
+            } catch (e) {}
+        }
+
+        function insertSmsTemplateVar(token) {
+            const txtEl = document.getElementById('sms-template-textarea');
+            if (!txtEl) return;
+            const start = txtEl.selectionStart ?? txtEl.value.length;
+            const end = txtEl.selectionEnd ?? txtEl.value.length;
+            txtEl.value = txtEl.value.slice(0, start) + token + txtEl.value.slice(end);
+            txtEl.focus();
+            txtEl.selectionStart = txtEl.selectionEnd = start + token.length;
+        }
+
+        function resetSmsTemplateDefault() {
+            const txtEl = document.getElementById('sms-template-textarea');
+            if (txtEl) txtEl.value = _defaultPaymentSmsTpl;
+        }
+
+        async function saveSmsTemplateSettings() {
+            const txtEl = document.getElementById('sms-template-textarea');
+            const chkEl = document.getElementById('sms-prompt-enabled-chk');
+            const statusEl = document.getElementById('sms-template-status');
+            if (!txtEl) return;
+            try {
+                const res = await fetch('/api/admin/sms-template', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        template: txtEl.value.trim(),
+                        prompt_enabled: chkEl ? chkEl.checked : true
+                    })
+                });
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    if (statusEl) statusEl.textContent = '✅ تم حفظ القالب بنجاح';
+                    setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 3500);
+                } else {
+                    alert(data.error || 'تعذر حفظ قالب الرسالة');
+                }
+            } catch (e) {
+                alert('حدث خطأ أثناء الحفظ');
+            }
+        }
+
         async function loadMessagesTab() {
+            loadSmsTemplateSettings();
             try {
                 const res = await fetch('/api/admin/messages');
                 if (!res.ok) {

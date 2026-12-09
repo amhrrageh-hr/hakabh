@@ -297,6 +297,59 @@ class SettingsMixin:
         btn_save_company.setFixedHeight(45)
         btn_save_company.clicked.connect(self.save_company_info)
         lay_info.addWidget(btn_save_company)
+
+        # بطاقة إعدادات رسالة تأكيد السداد النصية (SMS) للموظفين في الموقع
+        sms_card = QFrame()
+        sms_card.setObjectName("StatCard")
+        sms_lay = QVBoxLayout(sms_card)
+        sms_lay.setContentsMargins(18, 16, 18, 16)
+        sms_lay.setSpacing(10)
+
+        sms_hdr = QLabel("📱 إعدادات رسالة تأكيد السداد النصية (SMS) للموظفين في الموقع")
+        sms_hdr.setStyleSheet("font-size: 14px; font-weight: bold; color: #059669;")
+        sms_lay.addWidget(sms_hdr)
+
+        self.chk_staff_sms_prompt = QCheckBox("تفعيل سؤال الموظف بعد السداد في الموقع لفتح تطبيق الرسائل في هاتفه")
+        self.chk_staff_sms_prompt.setChecked(True)
+        sms_lay.addWidget(self.chk_staff_sms_prompt)
+
+        vars_lay = QHBoxLayout()
+        vars_lay.setSpacing(6)
+        vars_lay.addWidget(QLabel("إدراج متغير:"))
+        for tok, lbl_t in [
+            ("{name}", "الاسم"),
+            ("{amount}", "المبلغ"),
+            ("{number}", "رقم الحساب"),
+            ("{category}", "الفئة"),
+            ("{staff}", "الموظف"),
+            ("{date}", "التاريخ"),
+        ]:
+            b_var = QPushButton(f"{tok} {lbl_t}")
+            b_var.setObjectName("SecondaryBtn")
+            b_var.setStyleSheet("padding: 3px 8px; font-size: 11px;")
+            b_var.clicked.connect(lambda checked, t=tok: self.ent_staff_sms_template.insertPlainText(t))
+            vars_lay.addWidget(b_var)
+        vars_lay.addStretch()
+        sms_lay.addLayout(vars_lay)
+
+        self.ent_staff_sms_template = QTextEdit()
+        self.ent_staff_sms_template.setFixedHeight(85)
+        self.ent_staff_sms_template.setPlaceholderText("اكتب نص رسالة تأكيد السداد هنا...")
+        sms_lay.addWidget(self.ent_staff_sms_template)
+
+        sms_btns = QHBoxLayout()
+        btn_reset_sms = QPushButton("↺ استعادة الافتراضي")
+        btn_reset_sms.setObjectName("SecondaryBtn")
+        btn_reset_sms.clicked.connect(lambda: self.ent_staff_sms_template.setPlainText(db_mod.DEFAULT_PAYMENT_SMS_TEMPLATE))
+        btn_save_sms = QPushButton("💾 حفظ قالب الرسالة")
+        btn_save_sms.setObjectName("PrimaryBtn")
+        btn_save_sms.clicked.connect(self.save_payment_sms_settings)
+        sms_btns.addWidget(btn_reset_sms)
+        sms_btns.addStretch()
+        sms_btns.addWidget(btn_save_sms)
+        sms_lay.addLayout(sms_btns)
+
+        lay_info.addWidget(sms_card)
         lay_info.addStretch()
 
         tab_info.setWidget(con_info)
@@ -805,6 +858,10 @@ class SettingsMixin:
         logo_path = settings.get("company_logo_path", "")
         self.company_logo_path = logo_path
         self.update_company_logo_preview(logo_path)
+        if hasattr(self, "ent_staff_sms_template"):
+            sms_cfg = db_mod.get_payment_sms_settings(self.db)
+            self.ent_staff_sms_template.setPlainText(sms_cfg["template"])
+            self.chk_staff_sms_prompt.setChecked(sms_cfg["prompt_enabled"])
         self.refresh_user_permissions_table()
         if hasattr(self, "load_db_connection_settings"):
             self.load_db_connection_settings()
@@ -820,6 +877,16 @@ class SettingsMixin:
             setting.value = value
         self.db.commit()
 
+    def save_payment_sms_settings(self):
+        if not hasattr(self, "ent_staff_sms_template"):
+            return
+        tpl = self.ent_staff_sms_template.toPlainText().strip() or db_mod.DEFAULT_PAYMENT_SMS_TEMPLATE
+        enabled_val = "1" if self.chk_staff_sms_prompt.isChecked() else "0"
+        self.set_setting("staff_payment_sms_template", tpl)
+        self.set_setting("staff_payment_sms_prompt_enabled", enabled_val)
+        self.ent_staff_sms_template.setPlainText(tpl)
+        ModernDialog(self, "نجاح", "تم حفظ إعدادات رسالة تأكيد السداد النصية بنجاح.").exec()
+
     def save_company_info(self):
         self.set_setting("company_name", self.company_name_input.text().strip())
         self.set_setting("company_legal_name", self.company_legal_name_input.text().strip())
@@ -827,6 +894,10 @@ class SettingsMixin:
         self.set_setting("company_establishment_date", self.company_est_date.date().toString("yyyy-MM-dd"))
         if hasattr(self, "company_logo_path") and self.company_logo_path:
             self.set_setting("company_logo_path", self.company_logo_path)
+        if hasattr(self, "ent_staff_sms_template"):
+            tpl = self.ent_staff_sms_template.toPlainText().strip() or db_mod.DEFAULT_PAYMENT_SMS_TEMPLATE
+            self.set_setting("staff_payment_sms_template", tpl)
+            self.set_setting("staff_payment_sms_prompt_enabled", "1" if self.chk_staff_sms_prompt.isChecked() else "0")
         ModernDialog(self, "نجاح", "تم حفظ بيانات الشركة بنجاح.").exec()
 
     def select_company_logo(self):
