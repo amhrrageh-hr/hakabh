@@ -2616,7 +2616,7 @@
             }
             grid.innerHTML = '<div style="grid-column: 1 / -1; color: #fde047; padding: 1.2rem 0; font-size: 0.9rem;">⏳ جاري تحميل الأرقام المتاحة...</div>';
             try {
-                const res = await fetch(`/api/numbers/${catId}`);
+                const res = await fetch(`/api/numbers/${catId}`, { cache: 'no-store' });
                 const numbers = await res.json();
                 if (!Array.isArray(numbers) || numbers.length === 0) {
                     grid.innerHTML = '<div style="grid-column: 1 / -1; color: #f87171; padding: 1.2rem 0; font-size: 0.9rem;">لا توجد أرقام متاحة حالياً في هذه الفئة.</div>';

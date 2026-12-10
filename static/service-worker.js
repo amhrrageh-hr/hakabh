@@ -1,4 +1,4 @@
-const CACHE_NAME = 'million-hakbah-cache-v1';
+const CACHE_NAME = 'million-hakbah-cache-v2';
 const OFFLINE_URL = '/offline';
 const PRECACHE_URLS = [
   '/',
@@ -56,6 +56,15 @@ self.addEventListener('fetch', event => {
   }
 
   if (!isSameOrigin) {
+    return;
+  }
+
+  // لا تخزّن مسارات الـ API والبيانات الحية في الكاش أبداً
+  if (
+    requestURL.pathname.startsWith('/api/') ||
+    requestURL.pathname.startsWith('/download-statement') ||
+    requestURL.pathname.startsWith('/million-hakbah/download')
+  ) {
     return;
   }
 

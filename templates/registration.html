@@ -850,7 +850,7 @@
             grid.innerHTML = '<div class="w-full text-center py-10 gold-text text-xs">جاري جلب هوياتك المتاحة...</div>';
 
             try {
-                const res = await fetch('/api/numbers/' + catId);
+                const res = await fetch('/api/numbers/' + catId, { cache: 'no-store' });
                 const data = await res.json();
                 grid.innerHTML = '';
 
