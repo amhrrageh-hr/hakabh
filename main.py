@@ -5,6 +5,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 import time
+import math
 from typing import Optional
 from sqlalchemy import or_, func, case
 from sqlalchemy.orm import Session
@@ -203,6 +204,30 @@ def _record_rate_attempt(bucket_key: str) -> None:
 
 def _clear_rate_attempts(bucket_key: str) -> None:
     _rate_limit_buckets.pop(bucket_key, None)
+
+
+def _get_rate_limit_retry_after(bucket_key: str, max_attempts: int, window_seconds: int) -> int:
+    now = time.time()
+    cutoff = now - window_seconds
+    attempts = [t for t in _rate_limit_buckets.get(bucket_key, []) if t >= cutoff]
+    if len(attempts) < max_attempts:
+        return 0
+    oldest = min(attempts)
+    return max(1, int(math.ceil((oldest + window_seconds) - now)))
+
+
+def _build_failed_login_response(bucket_key: str, max_attempts: int = 8, window_seconds: int = 180) -> JSONResponse:
+    _record_rate_attempt(bucket_key)
+    retry_after = _get_rate_limit_retry_after(bucket_key, max_attempts=max_attempts, window_seconds=window_seconds)
+    if retry_after > 0:
+        return JSONResponse(
+            status_code=429,
+            content={
+                "message": "تم تجاوز عدد محاولات الدخول الفاشلة (8 محاولات). يرجى الانتظار 3 دقائق ثم المحاولة مجدداً.",
+                "retry_after": retry_after,
+            }
+        )
+    return JSONResponse(status_code=401, content={"message": "بيانات الدخول غير صحيحة"})
 
 
 # Add Security Headers, Inactivity Middleware and Session Middleware
@@ -677,10 +702,14 @@ async def login_auth(
         raw_input = subscriber_number.strip()
         client_ip = _get_client_ip(request)
         login_rl_key = f"login:{client_ip}:{raw_input.lower()}"
-        if _is_rate_limited(login_rl_key, max_attempts=8, window_seconds=300):
+        if _is_rate_limited(login_rl_key, max_attempts=8, window_seconds=180):
+            retry_after = _get_rate_limit_retry_after(login_rl_key, max_attempts=8, window_seconds=180)
             return JSONResponse(
                 status_code=429,
-                content={"message": "تم تجاوز عدد محاولات الدخول الفاشلة. يرجى الانتظار 5 دقائق ثم المحاولة مجدداً."}
+                content={
+                    "message": "تم تجاوز عدد محاولات الدخول الفاشلة (8 محاولات). يرجى الانتظار 3 دقائق ثم المحاولة مجدداً.",
+                    "retry_after": retry_after,
+                }
             )
         
         # 1. محاولة تسجيل الدخول كموظف أولاً
@@ -692,8 +721,7 @@ async def login_auth(
                 request.session["last_activity"] = int(time.time())
                 return JSONResponse(content={"success": True, "user_type": "staff"})
             else:
-                _record_rate_attempt(login_rl_key)
-                return JSONResponse(status_code=401, content={"message": "بيانات الدخول غير صحيحة"})
+                return _build_failed_login_response(login_rl_key)
 
         # 2. إذا لم يكن موظفاً، ننتقل لمنطق المشتركين
         normalized_number = raw_input.lower()
@@ -756,9 +784,8 @@ async def login_auth(
             )
 
         if not sub:
-            _record_rate_attempt(login_rl_key)
             print(f"[login] لم يتم العثور على المشترك: {raw_input}", flush=True)
-            return JSONResponse(status_code=401, content={"message": "بيانات الدخول غير صحيحة"})
+            return _build_failed_login_response(login_rl_key)
 
         verified = security.verify_password(password, sub.password)
         # Fallback for legacy plaintext passwords: verify and upgrade to bcrypt
@@ -774,8 +801,7 @@ async def login_auth(
                 print(f"[login] password-upgrade-failed: {ex}", flush=True)
 
         if not verified:
-            _record_rate_attempt(login_rl_key)
-            return JSONResponse(status_code=401, content={"message": "بيانات الدخول غير صحيحة"})
+            return _build_failed_login_response(login_rl_key)
 
         _clear_rate_attempts(login_rl_key)
         # التحقق الفوري من انتهاء مهلة الـ 48 ساعة للطلبات المعلقة وتحرير الرقم

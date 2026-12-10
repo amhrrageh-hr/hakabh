@@ -117,7 +117,7 @@
             </div>
             <div class="space-y-2">
                 <label class="block text-xs greenish-white mr-2">كلمة المرور</label>
-                <input type="password" name="password" required placeholder="••••••••"
+                <input type="password" id="passwordInput" name="password" required placeholder="••••••••"
                     class="input-premium">
                 <div class="text-left pl-1 pt-1">
                     <button type="button" onclick="toggleForgotHint()" class="text-xs greenish-white opacity-75 hover:opacity-100 hover:gold-text transition-all underline decoration-dotted bg-transparent border-0 cursor-pointer">
@@ -143,13 +143,128 @@
     </div>
 
     <script>
+        const LOCK_STORAGE_KEY = 'hakbah_login_lock_until';
+        const FAIL_STORAGE_KEY = 'hakbah_login_fail_count';
+        const MAX_FAILED_ATTEMPTS = 8;
+        const LOCK_DURATION_SEC = 180;
+        let lockCountdownInterval = null;
+
         function toggleForgotHint() {
             const box = document.getElementById('forgotHintBox');
             if (box) box.classList.toggle('hidden');
         }
 
+        function _safeGetItem(key) {
+            try { return localStorage.getItem(key); } catch (e) { return null; }
+        }
+        function _safeSetItem(key, val) {
+            try { localStorage.setItem(key, String(val)); } catch (e) {}
+        }
+        function _safeRemoveItem(key) {
+            try { localStorage.removeItem(key); } catch (e) {}
+        }
+
+        function isLoginLocked() {
+            const until = Number(_safeGetItem(LOCK_STORAGE_KEY) || 0);
+            return until > Date.now();
+        }
+
+        function formatMMSS(totalSec) {
+            const mins = Math.floor(totalSec / 60);
+            const secs = totalSec % 60;
+            return String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
+        }
+
+        function unlockPasswordField() {
+            if (lockCountdownInterval) {
+                clearInterval(lockCountdownInterval);
+                lockCountdownInterval = null;
+            }
+            _safeRemoveItem(LOCK_STORAGE_KEY);
+            _safeRemoveItem(FAIL_STORAGE_KEY);
+
+            const pwdInput = document.getElementById('passwordInput');
+            const btn = document.getElementById('loginBtn');
+            const err = document.getElementById('errorMsg');
+
+            if (pwdInput) {
+                pwdInput.disabled = false;
+                pwdInput.placeholder = '••••••••';
+                pwdInput.classList.remove('opacity-50', 'cursor-not-allowed');
+            }
+            if (btn) {
+                btn.disabled = false;
+                btn.innerText = 'دخول المنصة';
+                btn.classList.remove('opacity-50', 'cursor-not-allowed');
+            }
+            if (err) {
+                err.classList.add('hidden');
+            }
+        }
+
+        function applyPasswordLockout(seconds) {
+            const sec = Math.max(1, Number(seconds) || LOCK_DURATION_SEC);
+            const lockUntil = Date.now() + (sec * 1000);
+            _safeSetItem(LOCK_STORAGE_KEY, lockUntil);
+
+            const pwdInput = document.getElementById('passwordInput');
+            const btn = document.getElementById('loginBtn');
+            const err = document.getElementById('errorMsg');
+
+            if (pwdInput) {
+                pwdInput.value = '';
+                pwdInput.disabled = true;
+                pwdInput.placeholder = 'الحقل مقفل مؤقتاً...';
+                pwdInput.classList.add('opacity-50', 'cursor-not-allowed');
+            }
+            if (btn) {
+                btn.disabled = true;
+                btn.classList.add('opacity-50', 'cursor-not-allowed');
+            }
+
+            if (lockCountdownInterval) {
+                clearInterval(lockCountdownInterval);
+                lockCountdownInterval = null;
+            }
+
+            const renderCountdown = () => {
+                const remaining = Math.ceil((lockUntil - Date.now()) / 1000);
+                if (remaining <= 0) {
+                    unlockPasswordField();
+                    return;
+                }
+                const mmss = formatMMSS(remaining);
+                if (btn) btn.innerText = 'مقفل مؤقتاً (' + mmss + ')';
+                if (err) {
+                    err.classList.remove('hidden');
+                    err.innerText = 'تم تجاوز عدد محاولات الدخول الخاطئة. حقل كلمة المرور مقفل مؤقتاً لمدة ' + mmss + '، أو يمكنك الضغط على "نسيت كلمة المرور؟" بالأسفل.';
+                }
+            };
+
+            renderCountdown();
+            lockCountdownInterval = setInterval(renderCountdown, 1000);
+        }
+
+        // استعادة حالة القفل إذا كانت ما زالت سارية عند تحديث الصفحة
+        (function() {
+            const until = Number(_safeGetItem(LOCK_STORAGE_KEY) || 0);
+            if (until > Date.now()) {
+                const remaining = Math.ceil((until - Date.now()) / 1000);
+                applyPasswordLockout(remaining);
+            } else if (until > 0) {
+                _safeRemoveItem(LOCK_STORAGE_KEY);
+                _safeRemoveItem(FAIL_STORAGE_KEY);
+            }
+        })();
+
         document.getElementById('loginForm').addEventListener('submit', async (e) => {
             e.preventDefault();
+            if (isLoginLocked()) {
+                const until = Number(_safeGetItem(LOCK_STORAGE_KEY) || 0);
+                applyPasswordLockout(Math.ceil((until - Date.now()) / 1000));
+                return;
+            }
+
             const btn = document.getElementById('loginBtn');
             const err = document.getElementById('errorMsg');
             const formData = new FormData(e.target);
@@ -173,6 +288,8 @@
                 }
 
                 if (response.ok && data.success) {
+                    _safeRemoveItem(LOCK_STORAGE_KEY);
+                    _safeRemoveItem(FAIL_STORAGE_KEY);
                     // توجيه الموظف للوحة المشتركين
                     if (data.user_type === 'staff') {
                         window.location.href = `/million-hakbah`;
@@ -185,15 +302,27 @@
                         window.location.href = `/million-hakbah`;
                     }
                 } else {
-                    err.classList.remove('hidden');
-                    err.innerText = data.message || 'بيانات الدخول غير صحيحة';
+                    if (response.status === 429 || (data.retry_after && Number(data.retry_after) > 0)) {
+                        applyPasswordLockout(Number(data.retry_after) || LOCK_DURATION_SEC);
+                    } else {
+                        const prevFails = Number(_safeGetItem(FAIL_STORAGE_KEY) || 0) + 1;
+                        _safeSetItem(FAIL_STORAGE_KEY, prevFails);
+                        if (prevFails >= MAX_FAILED_ATTEMPTS) {
+                            applyPasswordLockout(LOCK_DURATION_SEC);
+                        } else {
+                            err.classList.remove('hidden');
+                            err.innerText = data.message || 'بيانات الدخول غير صحيحة';
+                        }
+                    }
                 }
             } catch (error) {
                 err.classList.remove('hidden');
                 err.innerText = 'حدث خطأ في الاتصال بالسيرفر';
             } finally {
-                btn.disabled = false;
-                btn.innerText = 'دخول المنصة';
+                if (!isLoginLocked()) {
+                    btn.disabled = false;
+                    btn.innerText = 'دخول المنصة';
+                }
             }
         });
 
