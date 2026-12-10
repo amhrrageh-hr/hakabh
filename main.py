@@ -284,40 +284,95 @@ class ConnectionManager:
 
 manager = ConnectionManager()
 
+PENDING_EXPIRE_REASON = "تم إلغاء الطلب تلقائياً لانتهاء مهلة الـ 48 ساعة دون استكمال التفعيل والقبول من قبل الإدارة."
+
+
+def _mark_pending_subscriber_expired(db: Session, sub) -> bool:
+    """
+    تحويل طلب الانضمام المنتهية مهلته (48 ساعة) إلى حالة rejected مع تحرير الرقم المحجوز فوراً.
+    لا يحذف السجل حتى يتمكن المشترك من رؤية رسالة عدم القبول عند تسجيل الدخول.
+    """
+    if not sub or (sub.status or "").strip().lower() != "pending":
+        return False
+    if not getattr(sub, "created_at", None):
+        return False
+
+    threshold = datetime.datetime.now() - datetime.timedelta(hours=48)
+    if sub.created_at > threshold:
+        return False
+
+    # 1. تحرير الرقم المحجوز في جدول الأرقام ليعود متاحاً للتسجيل
+    db.query(db_mod.SubscriberNumber).filter(
+        db_mod.SubscriberNumber.subscriber_id == sub.id
+    ).update({
+        db_mod.SubscriberNumber.is_reserved: False,
+        db_mod.SubscriberNumber.subscriber_id: None,
+    }, synchronize_session=False)
+
+    if sub.selected_number_id:
+        num = db.query(db_mod.SubscriberNumber).filter(
+            db_mod.SubscriberNumber.id == sub.selected_number_id
+        ).first()
+        if num:
+            num.is_reserved = False
+            num.subscriber_id = None
+        sub.selected_number_id = None
+
+    sub.subscriber_number = None
+
+    # 2. حذف الأقساط غير المسددة المرتبطة بالطلب المنتهي
+    db.query(db_mod.Payment).filter(
+        db_mod.Payment.subscriber_id == sub.id,
+        db_mod.Payment.is_paid == False,
+    ).delete(synchronize_session=False)
+
+    # 3. تحويل الحالة إلى مرفوض مع توضيح السبب
+    sub.status = "rejected"
+    if not (sub.exclusion_reason or "").strip():
+        sub.exclusion_reason = PENDING_EXPIRE_REASON
+    return True
+
+
+def _expire_pending_subscriber_if_needed(db: Session, sub) -> bool:
+    """فحص وحفظ انتهاء مهلة 48 ساعة لمشترك واحد عند الحاجة (تسجيل الدخول / صفحة الانتظار)."""
+    if _mark_pending_subscriber_expired(db, sub):
+        try:
+            db.commit()
+            return True
+        except Exception as e:
+            db.rollback()
+            logger.warning("Failed to expire pending subscriber %s: %s", getattr(sub, "id", None), e)
+    return False
+
+
 async def cleanup_expired_pending_subscribers():
     while True:
         db = None
         try:
             db = db_mod.SessionLocal()
             threshold = datetime.datetime.now() - datetime.timedelta(hours=48)
-            
+
             expired_subs = db.query(db_mod.Subscriber).filter(
                 db_mod.Subscriber.status == 'pending',
                 db_mod.Subscriber.created_at <= threshold
             ).all()
-            
+
+            changed = 0
             for sub in expired_subs:
-                # تحرير الرقم
-                if sub.selected_number_id:
-                    num = db.query(db_mod.SubscriberNumber).filter(db_mod.SubscriberNumber.id == sub.selected_number_id).first()
-                    if num:
-                        num.is_reserved = False
-                        num.subscriber_id = None
-                
-                # حذف الأقساط
-                db.query(db_mod.Payment).filter(db_mod.Payment.subscriber_id == sub.id).delete()
-                
-                # حذف المشترك
-                db.delete(sub)
-                
-            db.commit()
+                if _mark_pending_subscriber_expired(db, sub):
+                    changed += 1
+
+            if changed:
+                db.commit()
         except Exception as e:
+            if db:
+                db.rollback()
             print(f"Cleanup error: {e}")
         finally:
             if db:
                 db.close()
-            
-        await asyncio.sleep(3600) # فحص كل ساعة
+
+        await asyncio.sleep(300) # فحص كل 5 دقائق
 
 
 async def _daily_payments_background_task():
@@ -432,7 +487,8 @@ async def get_available_numbers(cat_id: int, db: Session = Depends(get_db)):
     # جلب الأرقام المتاحة ضمن الفئة/المجموعة المحددة فقط دون التأثر بأرقام المجموعات الأخرى
     taken_in_cat = db.query(db_mod.Subscriber.subscriber_number).filter(
         db_mod.Subscriber.category == cat_record.name,
-        db_mod.Subscriber.subscriber_number != None
+        db_mod.Subscriber.subscriber_number != None,
+        db_mod.Subscriber.status != "rejected",
     )
     numbers = db.query(db_mod.SubscriberNumber).filter(
         db_mod.SubscriberNumber.category_id == cat_id,
@@ -722,6 +778,9 @@ async def login_auth(
             return JSONResponse(status_code=401, content={"message": "بيانات الدخول غير صحيحة"})
 
         _clear_rate_attempts(login_rl_key)
+        # التحقق الفوري من انتهاء مهلة الـ 48 ساعة للطلبات المعلقة وتحرير الرقم
+        _expire_pending_subscriber_if_needed(db, sub)
+
         # تخزين معرف المشترك في الجلسة ووقت آخر نشاط
         sub_id_int = int(sub.id)
         request.session["sub_id"] = sub_id_int
@@ -1364,6 +1423,9 @@ async def pending_page(request: Request, db: Session = Depends(get_db)):
         else:
             request.session.clear()
             return RedirectResponse(url="/login")
+    # التحقق من انتهاء مهلة الـ 48 ساعة للطلب المعلق وتحرير الرقم قبل عرض الصفحة
+    _expire_pending_subscriber_if_needed(db, sub)
+
     # إذا تم قبوله بالفعل، وجّهه للوحة التحكم
     if sub.status == "accepted":
         return RedirectResponse(url="/million-hakbah")
@@ -2582,6 +2644,7 @@ async def check_subscriber_status(request: Request, db: Session = Depends(get_db
     sub = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.id == sub_id).first()
     if not sub:
         return JSONResponse(status_code=404, content={"status": "not_found"})
+    _expire_pending_subscriber_if_needed(db, sub)
     return JSONResponse(content={"status": sub.status or "pending", "name": sub.name})
 
 @app.api_route("/api/heartbeat", methods=["GET", "POST"])
