@@ -605,11 +605,11 @@
 
     <!-- نافذة التسجيل -->
     <div id="registration-section"
-        class="hidden fixed inset-0 z-[100] bg-black/95 backdrop-blur-md overflow-y-auto p-4 flex items-center justify-center">
+        class="hidden fixed inset-0 z-[100] bg-[#f5efe6]/85 backdrop-blur-md overflow-y-auto p-4 flex items-center justify-center">
         <div id="reg-form-card"
-            class="max-w-xl w-full glass-panel rounded-[2rem] p-10 relative shadow-2xl border border-white/5">
+            class="max-w-xl w-full bg-card rounded-[2rem] p-8 sm:p-10 relative shadow-2xl border border-[var(--border)]">
             <button onclick="closeRegistration()"
-                class="absolute top-6 left-6 text-white/30 hover:text-white transition-colors text-2xl">&times;</button>
+                class="absolute top-6 left-6 text-white/75 hover:text-white transition-colors text-2xl">&times;</button>
 
             {% if is_open %}
             <div class="text-center mb-10">
@@ -624,7 +624,7 @@
                 </div>
                 {% endif %}
                 <h2 class="text-3xl font-black gold-text mb-2">انضم إلى النخبة</h2>
-                <p class="text-xs greenish-white opacity-60">أكمل خطوات التسجيل لتبدأ رحلة الادخار الأذكى</p>
+                <p class="text-xs text-[#d1fae5]">أكمل خطوات التسجيل لتبدأ رحلة الادخار الأذكى</p>
             </div>
 
             <form id="regForm" class="space-y-8">
@@ -634,7 +634,7 @@
                         <span class="step-circle">1</span>
                         <div>
                             <h3 class="gold-text font-bold text-xl">البيانات الأساسية</h3>
-                            <p class="text-[10px] opacity-40">أدخل معلوماتك الرسمية للتواصل</p>
+                            <p class="text-[11px] text-[#d1fae5]/80">أدخل معلوماتك الرسمية للتواصل</p>
                         </div>
                     </div>
 
@@ -651,7 +651,7 @@
                         <div>
                             <label class="block text-xs greenish-white mb-2 ml-2">
                                 رقم الهوية / البطاقة
-                                <span class="opacity-40 text-[10px] mr-1">(اختياري)</span>
+                                <span class="text-[#d1fae5]/75 text-[10px] mr-1">(اختياري)</span>
                             </label>
                             <input type="text" name="national_id" placeholder="أدخل رقم هويتك الوطنية أو البطاقة"
                                 class="input-premium">
@@ -659,7 +659,7 @@
                         <div>
                             <label class="block text-xs greenish-white mb-2 ml-2">
                                 العنوان
-                                <span class="opacity-40 text-[10px] mr-1">(اختياري)</span>
+                                <span class="text-[#d1fae5]/75 text-[10px] mr-1">(اختياري)</span>
                             </label>
                             <input type="text" name="address" placeholder="المدينة / الحي / الشارع"
                                 class="input-premium">
@@ -667,7 +667,7 @@
                         <div>
                             <label class="block text-xs greenish-white mb-2 ml-2">
                                 البريد الإلكتروني
-                                <span class="opacity-40 text-[10px] mr-1">(اختياري)</span>
+                                <span class="text-[#d1fae5]/75 text-[10px] mr-1">(اختياري)</span>
                             </label>
                             <input type="email" name="email" placeholder="example@email.com" class="input-premium"
                                 dir="ltr">
@@ -702,7 +702,7 @@
                         <span class="step-circle">2</span>
                         <div>
                             <h3 class="gold-text font-bold text-xl">الفئة المالية</h3>
-                            <p class="text-[10px] opacity-40">حدد مسارك الادخاري اليومي</p>
+                            <p class="text-[11px] text-[#d1fae5]/80">حدد مسارك الادخاري اليومي</p>
                         </div>
                     </div>
 
@@ -746,20 +746,20 @@
                         <span class="step-circle">3</span>
                         <div>
                             <h3 class="gold-text font-bold text-xl">الهوية الرقمية</h3>
-                            <p class="text-[10px] opacity-40">رقمك الثابت طوال الدورة</p>
+                            <p class="text-[11px] text-[#d1fae5]/80">رقمك الثابت طوال الدورة</p>
                         </div>
                     </div>
 
                     <input type="hidden" name="number_id" id="selected_num_id">
 
                     <div id="numbers-grid"
-                        class="flex flex-wrap justify-center gap-3 max-h-[300px] overflow-y-auto p-4 bg-black/20 rounded-3xl border border-white/5 custom-scrollbar">
+                        class="flex flex-wrap justify-center gap-3 max-h-[300px] overflow-y-auto p-4 bg-black/20 rounded-3xl border border-white/10 custom-scrollbar">
                         <!-- Numbers loaded via JS -->
                     </div>
 
                     <div class="flex gap-4 pt-4">
                         <button type="button" onclick="goToStep(2)"
-                            class="flex-1 py-4 border border-white/10 text-white/50 rounded-xl font-bold hover:bg-white/5 transition-all">رجوع</button>
+                            class="flex-1 py-4 border border-white/25 text-white/85 rounded-xl font-bold hover:bg-white/10 transition-all">رجوع</button>
                         <button type="submit" id="submit-btn" disabled
                             class="flex-[2] btn-gold opacity-30 cursor-not-allowed">تأكيد وانضمام</button>
                     </div>
@@ -775,7 +775,7 @@
 
         <!-- بطاقة نجاح التسجيل -->
         <div id="reg-success-card"
-            class="hidden max-w-xl w-full glass-panel rounded-[2rem] p-10 relative shadow-2xl border border-white/5 text-center animate-fade-in">
+            class="hidden max-w-xl w-full bg-card rounded-[2rem] p-8 sm:p-10 relative shadow-2xl border border-[var(--border)] text-center animate-fade-in">
             <div class="relative mx-auto mb-8" style="width:100px;height:100px;">
                 <div class="absolute inset-0 rounded-full bg-green-500/10 animate-ping" style="animation-duration:2s;">
                 </div>
@@ -790,34 +790,34 @@
             </div>
 
             <h2 class="text-3xl font-black text-white mb-2">تم التسجيل بنجاح! 🎉</h2>
-            <p class="greenish-white text-sm opacity-70 mb-8">لقد انضممت رسمياً إلى منظومة هكبة المليون</p>
+            <p class="text-[#d1fae5] text-sm mb-8">لقد انضممت رسمياً إلى منظومة هكبة المليون</p>
 
-            <div class="bg-black/30 rounded-2xl border border-white/10 p-6 mb-8 text-right space-y-4">
-                <div class="flex justify-between items-center border-b border-white/5 pb-3">
-                    <span class="text-white/40 text-xs">الاسم</span>
+            <div class="bg-black/25 rounded-2xl border border-white/15 p-6 mb-8 text-right space-y-4">
+                <div class="flex justify-between items-center border-b border-white/10 pb-3">
+                    <span class="text-[#d1fae5]/80 text-xs">الاسم</span>
                     <span id="success-name" class="text-white font-bold">---</span>
                 </div>
-                <div class="flex justify-between items-center border-b border-white/5 pb-3">
-                    <span class="text-white/40 text-xs">الفئة المختارة</span>
+                <div class="flex justify-between items-center border-b border-white/10 pb-3">
+                    <span class="text-[#d1fae5]/80 text-xs">الفئة المختارة</span>
                     <span id="success-cat" class="gold-text font-bold">---</span>
                 </div>
                 <div class="flex justify-between items-center">
-                    <span class="text-white/40 text-xs">رقمك الدائم</span>
+                    <span class="text-[#d1fae5]/80 text-xs">رقمك الدائم</span>
                     <span id="success-num"
                         class="w-10 h-10 rounded-full bg-gradient-to-tr from-[var(--primary)] to-[#facc15] text-[var(--bg-dark)] font-black flex items-center justify-center text-lg shadow-lg">--</span>
                 </div>
             </div>
 
-            <div class="bg-amber-900/20 border border-amber-500/20 rounded-xl p-4 mb-8">
+            <div class="bg-amber-900/25 border border-amber-400/30 rounded-xl p-4 mb-8">
                 <div class="flex items-start gap-3 text-right">
                     <svg class="w-5 h-5 text-amber-400 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24"
                         stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                             d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                     </svg>
-                    <p class="text-amber-300 text-xs leading-relaxed">
+                    <p class="text-amber-200 text-xs leading-relaxed">
                         طلبك قيد المراجعة من الإدارة. بادر بتسديد أول قسط عبر التواصل مع الإدارة على الرقم
-                        <a href="tel:+697782661513" dir="ltr" class="gold-text font-bold underline mx-1">782661513</a>
+                        <a href="tel:782661513" dir="ltr" class="gold-text font-bold underline mx-1">782661513</a>
                         (<a href="https://wa.me/967782661513" target="_blank" rel="noopener noreferrer"
                             class="text-emerald-300 font-bold underline">واتساب</a>)
                         ليتم قبولك في المنظومة.
@@ -830,7 +830,7 @@
                     دخول حسابي
                 </a>
                 <button type="button" onclick="goHome()"
-                    class="py-3.5 border border-white/10 text-white/50 rounded-xl font-bold hover:bg-white/5 transition-all text-sm">
+                    class="py-3.5 border border-white/25 text-white/85 rounded-xl font-bold hover:bg-white/10 transition-all text-sm">
                     العودة للصفحة الرئيسية <span id="home-countdown" class="gold-text font-black">(10)</span>
                 </button>
             </div>

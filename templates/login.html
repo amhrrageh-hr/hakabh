@@ -34,14 +34,14 @@
         .greenish-white { color: var(--text-soft); }
 
         .glass-panel {
-            background: var(--glass);
+            background: var(--bg-card);
             backdrop-filter: blur(12px);
             border: 1px solid var(--border);
-            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+            box-shadow: 0 18px 40px rgba(13, 107, 80, 0.18);
         }
 
         .input-premium {
-            background-color: rgba(10, 90, 68, 0.8);
+            background-color: var(--bg-dark);
             border: 1px solid var(--border);
             border-radius: 12px;
             padding: 0.85rem 1rem;
@@ -49,6 +49,9 @@
             width: 100%;
             transition: all 0.3s ease;
             outline: none;
+        }
+        .input-premium::placeholder {
+            color: rgba(167, 243, 208, 0.55);
         }
         .input-premium:focus {
             border-color: var(--primary);
@@ -98,7 +101,7 @@
                 </svg>
             </div>
             <h1 class="text-3xl font-black text-white mb-2">دخول المشتركين</h1>
-            <p class="text-xs greenish-white opacity-60">أدخل بياناتك للوصول إلى لوحة التحكم الخاصة بك</p>
+            <p class="text-xs greenish-white opacity-90">أدخل بياناتك للوصول إلى لوحة التحكم الخاصة بك</p>
         </div>
 
         <!-- تنبيه تسجيل الخروج التلقائي لعدم النشاط -->
@@ -139,7 +142,7 @@
         <div id="errorMsg" class="alert-error mt-6 hidden"></div>
         
         <div class="text-center mt-8 relative z-10">
-            <a href="/" class="text-xs greenish-white opacity-50 hover:opacity-100 hover:gold-text transition-all underline decoration-dotted">العودة لصفحة التسجيل الرئيسية</a>
+            <a href="/" class="text-xs greenish-white opacity-85 hover:opacity-100 hover:gold-text transition-all underline decoration-dotted">العودة لصفحة التسجيل الرئيسية</a>
         </div>
     </div>
 
