@@ -11,18 +11,19 @@
     <style>
         :root {
             --primary: #d4af37;
+            --bg-page: #f5efe6;
             --bg-dark: #0d6b50;
             --bg-card: #0f7a5c;
             --border: #34d399;
             --text-soft: #a7f3d0;
-            --glass: rgba(13, 107, 80, 0.85);
+            --glass: rgba(13, 107, 80, 0.95);
         }
 
         * { box-sizing: border-box; }
 
         body {
             font-family: 'Tajawal', sans-serif;
-            background-color: var(--bg-dark);
+            background-color: var(--bg-page);
             color: white;
             min-height: 100vh;
             display: flex;
@@ -40,8 +41,8 @@
             position: fixed;
             inset: 0;
             background:
-                radial-gradient(ellipse at 20% 20%, rgba(212,175,55,0.04) 0%, transparent 50%),
-                radial-gradient(ellipse at 80% 80%, rgba(10, 61, 14, 0.6) 0%, transparent 50%);
+                radial-gradient(ellipse at 20% 20%, rgba(212,175,55,0.10) 0%, transparent 50%),
+                radial-gradient(ellipse at 80% 80%, rgba(13, 107, 80, 0.12) 0%, transparent 50%);
             pointer-events: none;
         }
 
