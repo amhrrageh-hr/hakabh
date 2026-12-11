@@ -222,7 +222,7 @@ input:focus, select:focus {
 }
 
 .stat-card:hover {
-    background: rgba(255, 255, 255, 0.06);
+    background: rgba(15, 122, 92, 0.98);
     transform: translateY(-5px);
     border-color: var(--primary);
 }

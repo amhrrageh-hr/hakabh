@@ -12,9 +12,9 @@
         .tab-btn {
             background: transparent;
             border: none;
-            color: #475569;
+            color: #cbd5e1;
             font-size: 1.1rem;
-            font-weight: 700;
+            font-weight: 600;
             cursor: pointer;
             padding: 0.5rem 1rem;
             position: relative;
@@ -22,10 +22,10 @@
             font-family: inherit;
         }
         .tab-btn:hover {
-            color: #0d5440;
+            color: #ffffff;
         }
         .tab-btn.active {
-            color: #9a7212;
+            color: var(--primary);
         }
         .tab-btn.active::after {
             content: '';
@@ -34,9 +34,9 @@
             left: 0;
             width: 100%;
             height: 3px;
-            background: #b8860b;
+            background: var(--primary);
             border-radius: 3px 3px 0 0;
-            box-shadow: 0 0 10px rgba(184, 134, 11, 0.35);
+            box-shadow: 0 0 10px var(--primary);
         }
         /* ============================================
            ELIGIBILITY TROPHIES / أيقونات الأهلية
@@ -51,10 +51,10 @@
         }
         .eligibility-card {
             flex: 1 1 200px;
-            background: rgba(15, 23, 42, 0.7);
+            background: rgba(13, 107, 80, 0.92);
             backdrop-filter: blur(16px);
             -webkit-backdrop-filter: blur(16px);
-            border: 1px solid rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(52, 211, 153, 0.35);
             border-radius: 22px;
             padding: 1.4rem 1.2rem;
             display: flex;
@@ -66,6 +66,7 @@
             overflow: hidden;
             transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
             cursor: default;
+            box-shadow: 0 12px 26px rgba(13, 107, 80, 0.14);
         }
         .eligibility-card::before {
             content: '';

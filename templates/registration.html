@@ -222,7 +222,7 @@
                     class="text-[var(--primary)] text-4xl mb-6 group-hover:scale-110 transition-transform inline-block">
                     {{ icon }}</div>
                 <h3 class="text-xl font-bold mb-4 text-white">{{ title }}</h3>
-                <p class="text-sm greenish-white opacity-60 leading-relaxed">{{ desc }}</p>
+                <p class="text-sm text-[#d1fae5] leading-relaxed">{{ desc }}</p>
             </div>
             {% endfor %}
         </div>
@@ -257,7 +257,7 @@
                         style="background-color: var(--status-color); box-shadow: 0 0 15px var(--status-color);"></div>
                 </div>
                 <h3 class="text-xl font-bold mb-3" style="color: var(--status-color);">{{ title }}</h3>
-                <p class="text-sm greenish-white opacity-60 leading-relaxed">{{ desc }}</p>
+                <p class="text-sm text-[#d1fae5] leading-relaxed">{{ desc }}</p>
             </div>
             {% endfor %}
         </div>
@@ -284,10 +284,10 @@
             {% for num, title, desc in steps %}
             <div
                 class="bg-card p-8 rounded-[2rem] border border-white/5 hover:border-[var(--primary)] transition-all group relative overflow-hidden">
-                <div class="gold-text text-5xl font-black mb-4 opacity-30 group-hover:opacity-100 transition-opacity">{{
+                <div class="gold-text text-5xl font-black mb-4 opacity-85 group-hover:opacity-100 transition-opacity">{{
                     num }}</div>
                 <h3 class="text-xl font-bold mb-2 text-white">{{ title }}</h3>
-                <p class="text-sm greenish-white opacity-60">{{ desc }}</p>
+                <p class="text-sm text-[#d1fae5]">{{ desc }}</p>
                 <div
                     class="absolute -bottom-4 -right-4 w-20 h-20 bg-[var(--primary)] opacity-5 rounded-full group-hover:scale-150 transition-transform">
                 </div>
@@ -475,7 +475,7 @@
         <div class="text-center mb-16">
             {% if current_season %}
             <div
-                class="inline-flex flex-wrap items-center justify-center gap-2 bg-[#d4af37]/15 border border-[#d4af37]/30 text-[#d4af37] px-4 py-1.5 rounded-full text-xs font-bold mb-3">
+                class="inline-flex flex-wrap items-center justify-center gap-2 bg-[#0d6b50] border border-[#d4af37]/50 text-[#fde047] px-4 py-1.5 rounded-full text-xs font-bold mb-3 shadow-sm">
                 {% if is_early_registration %}
                 <span>🚀 التسجيل المبكر مفتوح — {{ current_season.name }}</span>
                 {% if current_season.start_date %}
@@ -516,7 +516,7 @@
                 <div class="mb-6"></div>
                 {% endif %}
 
-                <p class="text-sm opacity-50 mb-8 leading-relaxed">«نظام ادخاري منظم يساعدك على بناء عادة الادخار،
+                <p class="text-sm text-[#d1fae5] mb-8 leading-relaxed">«نظام ادخاري منظم يساعدك على بناء عادة الادخار،
                     وتعزيز انضباطك المالي، والتخطيط لمستقبلك بثقة.»
                     ضمن فئة {{ cat.name }}.</p>
                 <button onclick="scrollToRegistration('{{ cat.id }}')" class="w-full btn-gold">انضم الان</button>
