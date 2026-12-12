@@ -61,6 +61,9 @@
                     <span id="reg-web-text">{% if registration_open %}التسجيل مفتوح{% else %}التسجيل مغلق{% endif %}</span>
                 </button>
                 {% endif %}
+                <button type="button" onclick="openStaffPasswordModal()" class="btn-compact btn-outline" style="height: 42px; padding: 0 14px; font-weight: 700; border-radius: 10px;" title="تغيير كلمة المرور لحسابك">
+                    <span>🔑</span> كلمة المرور
+                </button>
                 <button type="button" id="btn-toggle-viewport" onclick="toggleDesktopView()" class="btn-compact btn-outline" style="height: 42px; padding: 0 16px; font-weight: 700; border-radius: 10px;" title="التبديل بين وضع متصفح الهاتف ووضع متصفح الحاسوب">
                     <span id="viewport-toggle-icon">🖥️</span> <span id="viewport-toggle-text">عرض كالحاسوب</span>
                 </button>
@@ -1330,6 +1333,106 @@
             </div>
         </div>
     </div>
+
+    <!-- نافذة تغيير كلمة المرور للموظف / المحاسب / المدير -->
+    <div id="staff-change-pwd-modal" class="modal-overlay" style="display:none;" onclick="if(event.target===this) closeStaffPasswordModal()">
+        <div class="modal-box" style="max-width:440px;width:92%;padding:24px;border-radius:18px;background:#ffffff;box-shadow:0 20px 50px rgba(15,23,42,0.25);position:relative;">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+                <h3 style="margin:0;font-size:1.15rem;font-weight:800;color:#064e3b;">🔑 تغيير كلمة المرور</h3>
+                <button type="button" onclick="closeStaffPasswordModal()" style="background:none;border:none;font-size:1.4rem;cursor:pointer;color:#64748b;line-height:1;">&times;</button>
+            </div>
+            <p style="margin:0 0 14px;font-size:0.86rem;color:#475569;">الحساب: <strong>{{ staff.name }}</strong> ({{ staff.role }})</p>
+            <form id="staff-change-pwd-form" onsubmit="submitStaffPasswordChange(event)" style="display:flex;flex-direction:column;gap:12px;">
+                <div>
+                    <label style="display:block;font-size:0.84rem;font-weight:700;color:#334155;margin-bottom:5px;">كلمة المرور الحالية</label>
+                    <input type="password" id="staff-curr-pwd" required placeholder="••••••••" style="width:100%;padding:10px 12px;border:1.5px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:0.95rem;box-sizing:border-box;">
+                </div>
+                <div>
+                    <label style="display:block;font-size:0.84rem;font-weight:700;color:#334155;margin-bottom:5px;">كلمة المرور الجديدة (6 خانات على الأقل)</label>
+                    <input type="password" id="staff-new-pwd" required minlength="6" placeholder="••••••••" style="width:100%;padding:10px 12px;border:1.5px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:0.95rem;box-sizing:border-box;">
+                </div>
+                <div>
+                    <label style="display:block;font-size:0.84rem;font-weight:700;color:#334155;margin-bottom:5px;">تأكيد كلمة المرور الجديدة</label>
+                    <input type="password" id="staff-confirm-pwd" required minlength="6" placeholder="••••••••" style="width:100%;padding:10px 12px;border:1.5px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:0.95rem;box-sizing:border-box;">
+                </div>
+                <div id="staff-pwd-msg" style="display:none;padding:10px 12px;border-radius:10px;font-size:0.86rem;font-weight:700;text-align:center;"></div>
+                <div style="display:flex;gap:8px;margin-top:4px;">
+                    <button type="submit" id="staff-pwd-submit-btn" style="flex:2;height:42px;border:none;border-radius:10px;background:linear-gradient(135deg,#10b981,#059669);color:#fff;font-family:inherit;font-weight:800;font-size:0.95rem;cursor:pointer;">حفظ كلمة المرور</button>
+                    <button type="button" onclick="closeStaffPasswordModal()" class="btn-compact btn-outline" style="flex:1;height:42px;">إلغاء</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        function openStaffPasswordModal() {
+            const modal = document.getElementById('staff-change-pwd-modal');
+            const form = document.getElementById('staff-change-pwd-form');
+            const msg = document.getElementById('staff-pwd-msg');
+            if (form) form.reset();
+            if (msg) {
+                msg.style.display = 'none';
+                msg.textContent = '';
+            }
+            if (modal) modal.style.display = 'flex';
+        }
+        function closeStaffPasswordModal() {
+            const modal = document.getElementById('staff-change-pwd-modal');
+            if (modal) modal.style.display = 'none';
+        }
+        async function submitStaffPasswordChange(e) {
+            e.preventDefault();
+            const curr = document.getElementById('staff-curr-pwd').value;
+            const nw = document.getElementById('staff-new-pwd').value.trim();
+            const conf = document.getElementById('staff-confirm-pwd').value.trim();
+            const msg = document.getElementById('staff-pwd-msg');
+            const btn = document.getElementById('staff-pwd-submit-btn');
+
+            const showPwdMsg = (text, ok) => {
+                msg.style.display = 'block';
+                msg.textContent = text;
+                msg.style.background = ok ? '#ecfdf5' : '#fef2f2';
+                msg.style.color = ok ? '#065f46' : '#991b1b';
+                msg.style.border = ok ? '1px solid #a7f3d0' : '1px solid #fecaca';
+            };
+
+            if (nw.length < 6) {
+                showPwdMsg('كلمة المرور الجديدة يجب أن تكون 6 أحرف أو أرقام على الأقل', false);
+                return;
+            }
+            if (nw !== conf) {
+                showPwdMsg('كلمة المرور الجديدة وتأكيدها غير متطابقتين', false);
+                return;
+            }
+
+            btn.disabled = true;
+            btn.textContent = 'جاري الحفظ...';
+            try {
+                const res = await fetch('/api/staff/change-password', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({
+                        current_password: curr,
+                        new_password: nw,
+                        confirm_password: conf
+                    })
+                });
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    showPwdMsg(data.message || 'تم تحديث كلمة المرور بنجاح ✅', true);
+                    setTimeout(closeStaffPasswordModal, 1500);
+                } else {
+                    showPwdMsg(data.message || 'تعذر تغيير كلمة المرور', false);
+                }
+            } catch (err) {
+                showPwdMsg('حدث خطأ في الاتصال بالسيرفر', false);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'حفظ كلمة المرور';
+            }
+        }
+    </script>
 
     <script src="/static/js/staff_core.js?v=2.5"></script>
 

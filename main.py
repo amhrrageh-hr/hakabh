@@ -1914,6 +1914,57 @@ async def staff_sync_payments(request: Request, db: Session = Depends(get_db)):
         return JSONResponse(status_code=500, content={"message": "حدث خطأ أثناء مزامنة المدفوعات"})
 
 
+@app.post("/api/staff/change-password")
+async def change_staff_password(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """تغيير كلمة المرور لحساب الموظف أو المحاسب أو المدير من داخل لوحة التحكم."""
+    try:
+        staff_id = _get_staff_id(request)
+    except (PermissionError, ValueError) as e:
+        return JSONResponse(status_code=401, content={"success": False, "message": str(e)})
+
+    try:
+        payload = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"success": False, "message": "بيانات الطلب غير صالحة"})
+
+    current_password = str(payload.get("current_password") or "")
+    new_password = str(payload.get("new_password") or "").strip()
+    confirm_password = str(payload.get("confirm_password") or "").strip()
+
+    if not current_password:
+        return JSONResponse(status_code=400, content={"success": False, "message": "يرجى إدخال كلمة المرور الحالية"})
+    if len(new_password) < 6:
+        return JSONResponse(status_code=400, content={"success": False, "message": "كلمة المرور الجديدة يجب أن تكون 6 أحرف أو أرقام على الأقل"})
+    if new_password != confirm_password:
+        return JSONResponse(status_code=400, content={"success": False, "message": "كلمة المرور الجديدة وتأكيدها غير متطابقتين"})
+
+    staff = db.get(db_mod.Staff, staff_id)
+    if not staff:
+        return JSONResponse(status_code=404, content={"success": False, "message": "الحساب غير موجود"})
+
+    is_current_valid = security.verify_password(current_password, staff.password)
+    if not is_current_valid and staff.password and not staff.password.startswith(('$2b$', '$2a$', '$2y$')):
+        is_current_valid = (staff.password == current_password)
+
+    if not is_current_valid:
+        return JSONResponse(status_code=400, content={"success": False, "message": "كلمة المرور الحالية غير صحيحة"})
+
+    if new_password == current_password:
+        return JSONResponse(status_code=400, content={"success": False, "message": "كلمة المرور الجديدة مطابقة للحالية"})
+
+    try:
+        staff.password = security.hash_password(new_password)
+        db.commit()
+        return JSONResponse(content={"success": True, "message": "تم تحديث كلمة المرور بنجاح ✅"})
+    except Exception as e:
+        db.rollback()
+        logger.exception("Staff change password failed: %s", e)
+        return JSONResponse(status_code=500, content={"success": False, "message": "حدث خطأ أثناء حفظ كلمة المرور الجديدة"})
+
+
 @app.get("/api/staff/my-payments")
 async def get_staff_my_payments(
     request: Request,
@@ -1931,7 +1982,7 @@ async def get_staff_my_payments(
     """
     try:
         staff_id = _get_staff_id(request)
-    except ValueError as e:
+    except (PermissionError, ValueError) as e:
         return JSONResponse(status_code=401, content={"success": False, "message": str(e)})
 
     try:
