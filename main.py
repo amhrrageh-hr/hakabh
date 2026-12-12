@@ -1575,6 +1575,75 @@ async def get_subs_by_category(cat_name: str, request: Request, db: Session = De
     subs = q.all()
     return [{"id": s.id, "number": s.subscriber_number, "name": s.name} for s in subs]
 
+
+@app.get("/api/staff/search-subscribers")
+async def search_staff_subscribers(
+    request: Request,
+    q: str = "",
+    db: Session = Depends(get_db),
+):
+    """بحث سريع بالاسم أو الهاتف أو الرقم الدائم، مع تجميع جميع فئات المشترك في الموسم النشط."""
+    try:
+        _get_staff_id(request)
+    except (PermissionError, ValueError):
+        return JSONResponse(status_code=401, content={"message": "غير مصرح"})
+
+    query_text = (q or "").strip()
+    if not query_text:
+        return []
+
+    curr_season = db_mod.get_current_season(db)
+    like_pattern = f"%{query_text}%"
+
+    sub_q = db.query(db_mod.Subscriber).filter(
+        db_mod.Subscriber.status == "accepted",
+        or_(
+            db_mod.Subscriber.name.ilike(like_pattern),
+            db_mod.Subscriber.phone.ilike(like_pattern),
+            db_mod.Subscriber.subscriber_number.ilike(like_pattern),
+        ),
+    )
+    if curr_season:
+        sub_q = sub_q.filter(db_mod.Subscriber.season_id == curr_season.id)
+
+    matches = sub_q.order_by(db_mod.Subscriber.name.asc(), db_mod.Subscriber.id.asc()).limit(60).all()
+    if not matches:
+        return []
+
+    # جلب مبالغ الفئات للعرض السريع
+    cat_q = db.query(db_mod.Category)
+    if curr_season:
+        cat_q = cat_q.filter(db_mod.Category.season_id == curr_season.id)
+    cat_amounts = {
+        (c.name or "").strip(): float(c.amount or 0.0)
+        for c in cat_q.all()
+    }
+
+    # تجميع الحسابات حسب الشخص (رقم الهاتف أو الاسم الموحد)
+    grouped = {}
+    ordered_keys = []
+    for s in matches:
+        phone_key = re.sub(r"\D", "", (s.phone or ""))
+        person_key = phone_key if phone_key else f"name:{(s.name or '').strip().lower()}"
+        if person_key not in grouped:
+            grouped[person_key] = {
+                "person_key": person_key,
+                "name": s.name or "",
+                "phone": s.phone or "",
+                "accounts": [],
+            }
+            ordered_keys.append(person_key)
+
+        cat_name = (s.category or "").strip()
+        grouped[person_key]["accounts"].append({
+            "id": int(s.id),
+            "category": cat_name,
+            "number": s.subscriber_number or "-",
+            "amount": cat_amounts.get(cat_name, 0.0),
+        })
+
+    return [grouped[k] for k in ordered_keys[:20]]
+
 @app.get("/api/staff/subscriber-info/{sub_id}")
 async def get_staff_subscriber_info(sub_id: int, request: Request, db: Session = Depends(get_db)):
     """جلب معلومات مستحقات المشترك والقسط القادم لمساعدة الموظف على السداد الدقيق دون تضارب"""

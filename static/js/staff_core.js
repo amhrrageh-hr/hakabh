@@ -106,6 +106,161 @@
             });
         }
 
+        // ── البحث السريع عن مشترك بالاسم وعرض جميع فئاته ──
+        const searchInput = document.getElementById('staff-sub-search-input');
+        const searchClearBtn = document.getElementById('staff-sub-search-clear');
+        const searchResultsBox = document.getElementById('staff-sub-search-results');
+        const subCatsBox = document.getElementById('staff-sub-categories-box');
+        const subCatsTitle = document.getElementById('staff-sub-categories-title');
+        const subCatsList = document.getElementById('staff-sub-categories-list');
+        let searchDebounceTimer = null;
+
+        function _escHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        async function selectSearchedAccount(account, personName) {
+            if (!catSel || !subSel || !account) return;
+
+            // تمييز الفئة المختارة بصرياً
+            if (subCatsList) {
+                subCatsList.querySelectorAll('button[data-sub-id]').forEach(b => {
+                    const active = b.dataset.subId === String(account.id);
+                    b.style.background = active ? 'linear-gradient(135deg,#059669,#047857)' : '#ffffff';
+                    b.style.color = active ? '#ffffff' : '#065f46';
+                    b.style.borderColor = active ? '#047857' : '#a7f3d0';
+                });
+            }
+
+            // تصفير المبلغ المقترح السابق قبل التبديل
+            const amountInput = form ? form.querySelector('input[name="amount"]') : null;
+            if (amountInput) amountInput.value = '';
+
+            catSel.value = account.category;
+            await loadSubscribers(account.category);
+
+            // التأكد من وجود المشترك في القائمة ثم اختياره
+            let foundOption = Array.from(subSel.options).some(o => String(o.value) === String(account.id));
+            if (!foundOption) {
+                const opt = document.createElement('option');
+                opt.value = account.id;
+                opt.textContent = `#${account.number} - ${personName}`;
+                subSel.appendChild(opt);
+                subSel.disabled = false;
+            }
+            subSel.value = String(account.id);
+            subSel.dispatchEvent(new Event('change'));
+        }
+
+        function renderSubscriberCategories(person) {
+            if (!subCatsBox || !subCatsTitle || !subCatsList || !person) return;
+            const accounts = Array.isArray(person.accounts) ? person.accounts : [];
+            if (accounts.length === 0) {
+                subCatsBox.style.display = 'none';
+                return;
+            }
+
+            subCatsTitle.textContent = `📌 الفئات المسجل بها "${person.name}" (${accounts.length} ${accounts.length === 1 ? 'فئة' : 'فئات'}) — اختر الفئة للسداد:`;
+            subCatsList.innerHTML = '';
+
+            accounts.forEach(acc => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.dataset.subId = String(acc.id);
+                btn.style.cssText = 'cursor:pointer;padding:8px 12px;border-radius:10px;border:1.5px solid #a7f3d0;background:#ffffff;color:#065f46;font-family:inherit;font-size:0.84rem;font-weight:800;display:inline-flex;align-items:center;gap:6px;transition:all 0.15s ease;';
+                const amtTxt = acc.amount > 0 ? ` • ${Number(acc.amount).toLocaleString()} ر.ي` : '';
+                btn.textContent = `${acc.category} (#${acc.number}${amtTxt})`;
+                btn.addEventListener('click', () => selectSearchedAccount(acc, person.name));
+                subCatsList.appendChild(btn);
+            });
+
+            subCatsBox.style.display = 'block';
+            if (accounts.length === 1) {
+                selectSearchedAccount(accounts[0], person.name);
+            }
+        }
+
+        function renderSearchResults(people) {
+            if (!searchResultsBox) return;
+            if (!Array.isArray(people) || people.length === 0) {
+                searchResultsBox.innerHTML = '<div style="padding:12px;text-align:center;color:#64748b;font-size:0.86rem;">لا توجد نتائج مطابقة في الموسم الحالي</div>';
+                searchResultsBox.style.display = 'block';
+                return;
+            }
+
+            searchResultsBox.innerHTML = '';
+            people.forEach(person => {
+                const row = document.createElement('button');
+                row.type = 'button';
+                row.style.cssText = 'width:100%;text-align:right;padding:10px 12px;border:none;border-bottom:1px solid #f1f5f9;background:#fff;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:space-between;gap:10px;';
+                row.onmouseenter = () => { row.style.background = '#f8fafc'; };
+                row.onmouseleave = () => { row.style.background = '#fff'; };
+
+                const catsCount = (person.accounts || []).length;
+                const catsNames = (person.accounts || []).map(a => `${a.category} (#${a.number})`).join('، ');
+                row.innerHTML = `
+                    <div>
+                        <div style="font-weight:800;color:#0f172a;font-size:0.9rem;">${_escHtml(person.name)}</div>
+                        <div style="font-size:0.76rem;color:#64748b;margin-top:2px;">${_escHtml(person.phone || '')} • ${_escHtml(catsNames)}</div>
+                    </div>
+                    <span style="flex-shrink:0;background:#ecfdf5;color:#059669;border:1px solid #a7f3d0;border-radius:999px;padding:3px 9px;font-size:0.75rem;font-weight:800;">
+                        ${catsCount} ${catsCount === 1 ? 'فئة' : 'فئات'}
+                    </span>
+                `;
+                row.addEventListener('click', () => {
+                    if (searchInput) searchInput.value = person.name;
+                    searchResultsBox.style.display = 'none';
+                    renderSubscriberCategories(person);
+                });
+                searchResultsBox.appendChild(row);
+            });
+            searchResultsBox.style.display = 'block';
+        }
+
+        async function runSubscriberSearch(query) {
+            const q = (query || '').trim();
+            if (!q) {
+                if (searchResultsBox) searchResultsBox.style.display = 'none';
+                if (subCatsBox) subCatsBox.style.display = 'none';
+                return;
+            }
+            try {
+                const res = await fetch(`/api/staff/search-subscribers?q=${encodeURIComponent(q)}`, { cache: 'no-store' });
+                if (!res.ok) return;
+                const data = await res.json();
+                renderSearchResults(data);
+            } catch (e) {
+                if (searchResultsBox) searchResultsBox.style.display = 'none';
+            }
+        }
+
+        if (searchInput) {
+            searchInput.addEventListener('input', () => {
+                const val = searchInput.value;
+                if (searchClearBtn) searchClearBtn.style.display = val.trim() ? 'inline-block' : 'none';
+                if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+                if (!val.trim()) {
+                    if (searchResultsBox) searchResultsBox.style.display = 'none';
+                    if (subCatsBox) subCatsBox.style.display = 'none';
+                    return;
+                }
+                searchDebounceTimer = setTimeout(() => runSubscriberSearch(val), 220);
+            });
+        }
+
+        if (searchClearBtn) {
+            searchClearBtn.addEventListener('click', () => {
+                if (searchInput) searchInput.value = '';
+                searchClearBtn.style.display = 'none';
+                if (searchResultsBox) searchResultsBox.style.display = 'none';
+                if (subCatsBox) subCatsBox.style.display = 'none';
+            });
+        }
+
         if (subSel) {
             subSel.addEventListener('change', async () => {
                 const duesBox = document.getElementById('sub-dues-info');

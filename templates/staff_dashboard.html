@@ -229,6 +229,27 @@
                     </div>
 
                     <form id="payment-form">
+                        <!-- البحث السريع بالاسم وعرض فئات المشترك -->
+                        <div style="background:#f8fafc;border:1.5px solid #e2e8f0;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
+                            <label for="staff-sub-search-input" style="display:block;font-size:0.86rem;font-weight:800;color:#065f46;margin-bottom:6px;">
+                                🔍 بحث سريع عن مشترك (بالاسم أو الهاتف أو الرقم الدائم)
+                            </label>
+                            <div style="display:flex;gap:8px;align-items:center;">
+                                <input type="text" id="staff-sub-search-input" autocomplete="off"
+                                    placeholder="اكتب اسم المشترك لعرض جميع فئاته المسجل بها..."
+                                    style="flex:1;padding:10px 12px;border:1.5px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:0.92rem;background:#fff;">
+                                <button type="button" id="staff-sub-search-clear" title="مسح البحث"
+                                    style="display:none;height:40px;padding:0 12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#475569;font-weight:700;cursor:pointer;">
+                                    ✕
+                                </button>
+                            </div>
+                            <div id="staff-sub-search-results" style="display:none;margin-top:8px;max-height:220px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:10px;background:#fff;"></div>
+                            <div id="staff-sub-categories-box" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:#ecfdf5;border:1px solid #a7f3d0;">
+                                <div id="staff-sub-categories-title" style="font-size:0.84rem;font-weight:800;color:#065f46;margin-bottom:8px;"></div>
+                                <div id="staff-sub-categories-list" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
+                            </div>
+                        </div>
+
                         <div class="payment-form-grid">
                             <div class="form-group" style="margin-bottom: 0;">
                                 <label for="category_select">اختر الفئة المالية:</label>
@@ -1434,7 +1455,7 @@
         }
     </script>
 
-    <script src="/static/js/staff_core.js?v=2.5"></script>
+    <script src="/static/js/staff_core.js?v=2.6"></script>
 
     {% if staff.role == 'مدير' %}
     <script id="categories-cycles-data" type="application/json">{{ categories_json | safe if categories_json else '[]' }}</script>
