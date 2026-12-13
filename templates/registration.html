@@ -6,7 +6,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>هكبة المليون الاسبوعية</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@300;400;500;700;800;900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@300;400;500;700;800;900&display=swap"
+        rel="stylesheet">
     <link rel="manifest" href="/static/manifest.json">
     <script src="/static/pwa-register.js" defer></script>
     <style>
@@ -27,9 +28,17 @@
             scroll-behavior: smooth;
         }
 
-        .page-title { color: #0d5440; }
-        .page-subtitle { color: #365f52; }
-        .page-gold { color: #9a7212; }
+        .page-title {
+            color: #0d5440;
+        }
+
+        .page-subtitle {
+            color: #365f52;
+        }
+
+        .page-gold {
+            color: #9a7212;
+        }
 
         .gold-text {
             color: var(--primary);
@@ -559,7 +568,8 @@
                         class="text-white/80 hover:text-[var(--primary)] transition-colors">كيف تعمل</button>
                     <button onclick="showTab('categories')"
                         class="text-white/80 hover:text-[var(--primary)] transition-colors">الفئات</button>
-                    <button onclick="showTerms()" class="text-white/80 hover:text-[var(--primary)] transition-colors">الشروط
+                    <button onclick="showTerms()"
+                        class="text-white/80 hover:text-[var(--primary)] transition-colors">الشروط
                         والأحكام</button>
                     {% if is_logged_in %}
                     <a href="/million-hakbah" class="gold-text hover:underline font-bold">لوحة التحكم</a>
@@ -571,31 +581,38 @@
                 <!-- أيقونات التواصل الاجتماعي -->
                 <div class="flex items-center gap-3">
                     <!-- واتساب -->
-                    <a href="https://wa.me/967782661513" target="_blank" rel="noopener noreferrer" title="واتساب" aria-label="واتساب"
+                    <a href="https://wa.me/967782661513" target="_blank" rel="noopener noreferrer" title="واتساب"
+                        aria-label="واتساب"
                         class="w-10 h-10 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-emerald-300 hover:bg-emerald-500 hover:text-white hover:border-emerald-400 transition-all">
                         <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-                            <path d="M20.52 3.48A11.86 11.86 0 0012.06 0C5.47 0 .1 5.37.1 11.96c0 2.1.55 4.16 1.6 5.97L0 24l6.25-1.64a11.9 11.9 0 005.8 1.48h.01c6.59 0 11.96-5.37 11.96-11.96 0-3.2-1.25-6.2-3.5-8.4zm-8.46 18.35h-.01a9.9 9.9 0 01-5.05-1.38l-.36-.22-3.71.97.99-3.62-.23-.37a9.9 9.9 0 01-1.52-5.25C2.17 6.49 6.6 2.06 12.07 2.06c2.64 0 5.13 1.03 7 2.9a9.84 9.84 0 012.89 7c0 5.47-4.44 9.87-9.9 9.87zm5.43-7.4c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.8.37-.27.3-1.05 1.02-1.05 2.5s1.07 2.9 1.22 3.1c.15.2 2.11 3.22 5.12 4.52.72.31 1.28.5 1.71.64.72.23 1.37.2 1.89.12.58-.09 1.76-.72 2.01-1.41.25-.7.25-1.3.17-1.42-.07-.12-.27-.2-.57-.35z"/>
+                            <path
+                                d="M20.52 3.48A11.86 11.86 0 0012.06 0C5.47 0 .1 5.37.1 11.96c0 2.1.55 4.16 1.6 5.97L0 24l6.25-1.64a11.9 11.9 0 005.8 1.48h.01c6.59 0 11.96-5.37 11.96-11.96 0-3.2-1.25-6.2-3.5-8.4zm-8.46 18.35h-.01a9.9 9.9 0 01-5.05-1.38l-.36-.22-3.71.97.99-3.62-.23-.37a9.9 9.9 0 01-1.52-5.25C2.17 6.49 6.6 2.06 12.07 2.06c2.64 0 5.13 1.03 7 2.9a9.84 9.84 0 012.89 7c0 5.47-4.44 9.87-9.9 9.87zm5.43-7.4c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.8.37-.27.3-1.05 1.02-1.05 2.5s1.07 2.9 1.22 3.1c.15.2 2.11 3.22 5.12 4.52.72.31 1.28.5 1.71.64.72.23 1.37.2 1.89.12.58-.09 1.76-.72 2.01-1.41.25-.7.25-1.3.17-1.42-.07-.12-.27-.2-.57-.35z" />
                         </svg>
                     </a>
                     <!-- فيسبوك -->
-                    <a href="#facebook" onclick="return false;" title="فيسبوك" aria-label="فيسبوك"
+                    <a href=" https://www.facebook.com/share/1AnS6Vj3eF/" onclick="return false;" title="فيسبوك"
+                        aria-label="فيسبوك"
                         class="w-10 h-10 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-blue-300 hover:bg-blue-600 hover:text-white hover:border-blue-500 transition-all">
                         <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-                            <path d="M22.675 0H1.325C.593 0 0 .593 0 1.326v21.348C0 23.407.593 24 1.325 24H12.82v-9.294H9.692V11.08h3.128V8.413c0-3.1 1.893-4.788 4.659-4.788 1.325 0 2.463.099 2.795.143v3.24l-1.918.001c-1.504 0-1.796.715-1.796 1.764v2.31h3.588l-.467 3.626h-3.121V24h6.116C23.407 24 24 23.407 24 22.674V1.326C24 .593 23.407 0 22.675 0z"/>
+                            <path
+                                d="M22.675 0H1.325C.593 0 0 .593 0 1.326v21.348C0 23.407.593 24 1.325 24H12.82v-9.294H9.692V11.08h3.128V8.413c0-3.1 1.893-4.788 4.659-4.788 1.325 0 2.463.099 2.795.143v3.24l-1.918.001c-1.504 0-1.796.715-1.796 1.764v2.31h3.588l-.467 3.626h-3.121V24h6.116C23.407 24 24 23.407 24 22.674V1.326C24 .593 23.407 0 22.675 0z" />
                         </svg>
                     </a>
                     <!-- إنستغرام -->
-                    <a href="#instagram" onclick="return false;" title="إنستغرام" aria-label="إنستغرام"
+                    <a href="https://www.instagram.com/h.millionair" onclick="return false;" title="إنستغرام"
+                        aria-label="إنستغرام"
                         class="w-10 h-10 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-pink-300 hover:bg-pink-600 hover:text-white hover:border-pink-500 transition-all">
                         <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-                            <path d="M7.75 2h8.5A5.75 5.75 0 0122 7.75v8.5A5.75 5.75 0 0116.25 22h-8.5A5.75 5.75 0 012 16.25v-8.5A5.75 5.75 0 017.75 2zm0 2A3.75 3.75 0 004 7.75v8.5A3.75 3.75 0 007.75 20h8.5A3.75 3.75 0 0020 16.25v-8.5A3.75 3.75 0 0016.25 4h-8.5zm9.5 1.5a1.25 1.25 0 110 2.5 1.25 1.25 0 010-2.5zM12 7a5 5 0 110 10 5 5 0 010-10zm0 2a3 3 0 100 6 3 3 0 000-6z"/>
+                            <path
+                                d="M7.75 2h8.5A5.75 5.75 0 0122 7.75v8.5A5.75 5.75 0 0116.25 22h-8.5A5.75 5.75 0 012 16.25v-8.5A5.75 5.75 0 017.75 2zm0 2A3.75 3.75 0 004 7.75v8.5A3.75 3.75 0 007.75 20h8.5A3.75 3.75 0 0020 16.25v-8.5A3.75 3.75 0 0016.25 4h-8.5zm9.5 1.5a1.25 1.25 0 110 2.5 1.25 1.25 0 010-2.5zM12 7a5 5 0 110 10 5 5 0 010-10zm0 2a3 3 0 100 6 3 3 0 000-6z" />
                         </svg>
                     </a>
                     <!-- يوتيوب -->
                     <a href="#youtube" onclick="return false;" title="يوتيوب" aria-label="يوتيوب"
                         class="w-10 h-10 rounded-full bg-white/10 border border-white/15 flex items-center justify-center text-red-300 hover:bg-red-600 hover:text-white hover:border-red-500 transition-all">
                         <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
-                            <path d="M23.498 6.186a3.016 3.016 0 00-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 00.502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 002.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 002.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/>
+                            <path
+                                d="M23.498 6.186a3.016 3.016 0 00-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 00.502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 002.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 002.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
                         </svg>
                     </a>
                 </div>
