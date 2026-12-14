@@ -3349,6 +3349,151 @@ async def delete_message(msg_id: int, request: Request, db: Session = Depends(ge
 
 
 # =====================================================================
+#  إدارة طلبات التسجيل الجديدة (متاح للمدير فقط - قبول / رفض)
+# =====================================================================
+@app.get("/api/admin/pending-subscribers")
+async def get_admin_pending_subscribers(
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    """جلب جميع طلبات التسجيل المعلقة (pending) للموسم المختار."""
+    if not _is_manager(request, db):
+        return JSONResponse(status_code=403, content={"error": "صلاحية غير كافية - متاح للمدير فقط"})
+
+    curr_s = _get_admin_selected_season(request, db)
+    q = db.query(db_mod.Subscriber).filter(db_mod.Subscriber.status == "pending")
+    if curr_s:
+        q = q.filter(db_mod.Subscriber.season_id == curr_s.id)
+
+    subs = q.order_by(db_mod.Subscriber.created_at.desc(), db_mod.Subscriber.id.desc()).all()
+
+    # تنظيف أي طلب منتهي الـ 48 ساعة تلقائياً قبل العرض
+    expired_any = False
+    active_pending = []
+    now_dt = datetime.datetime.now()
+    for s in subs:
+        if _mark_pending_subscriber_expired(db, s):
+            expired_any = True
+            continue
+        created_dt = getattr(s, "created_at", None)
+        remaining_text = "—"
+        if created_dt:
+            expire_dt = created_dt + datetime.timedelta(hours=48)
+            rem_sec = max(0, int((expire_dt - now_dt).total_seconds()))
+            hrs = rem_sec // 3600
+            mins = (rem_sec % 3600) // 60
+            remaining_text = f"{hrs} س و {mins} د"
+        active_pending.append({
+            "id": int(s.id),
+            "name": s.name or "",
+            "phone": s.phone or "",
+            "category": s.category or "",
+            "subscriber_number": s.subscriber_number or "-",
+            "national_id": getattr(s, "national_id", None) or "",
+            "address": getattr(s, "address", None) or "",
+            "created_at": created_dt.strftime("%Y-%m-%d %H:%M") if created_dt else "—",
+            "remaining": remaining_text,
+        })
+
+    if expired_any:
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+
+    return JSONResponse(content={
+        "success": True,
+        "season_name": curr_s.name if curr_s else "كل المواسم",
+        "items": active_pending,
+    })
+
+
+@app.post("/api/admin/pending-subscribers/{sub_id}/approve")
+async def approve_admin_pending_subscriber(
+    sub_id: int,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    """قبول طلب تسجيل مشترك من لوحة المدير في الموقع."""
+    if not _is_manager(request, db):
+        return JSONResponse(status_code=403, content={"success": False, "message": "صلاحية غير كافية - متاح للمدير فقط"})
+
+    sub = db.get(db_mod.Subscriber, sub_id)
+    if not sub:
+        return JSONResponse(status_code=404, content={"success": False, "message": "المشترك غير موجود"})
+    if (sub.status or "").strip().lower() != "pending":
+        return JSONResponse(status_code=400, content={"success": False, "message": "هذا الطلب ليس في حالة انتظار القبول"})
+
+    try:
+        sub.status = "accepted"
+        sub.exclusion_reason = None
+        db.commit()
+        return JSONResponse(content={"success": True, "message": f"تم قبول المشترك {sub.name} بنجاح ✅"})
+    except Exception as e:
+        db.rollback()
+        logger.exception("Admin approve pending subscriber failed: %s", e)
+        return JSONResponse(status_code=500, content={"success": False, "message": "حدث خطأ أثناء قبول الطلب"})
+
+
+@app.post("/api/admin/pending-subscribers/{sub_id}/reject")
+async def reject_admin_pending_subscriber(
+    sub_id: int,
+    request: Request,
+    db: Session = Depends(get_db)
+):
+    """رفض طلب تسجيل مشترك من لوحة المدير في الموقع وتحرير الرقم المحجوز فوراً."""
+    if not _is_manager(request, db):
+        return JSONResponse(status_code=403, content={"success": False, "message": "صلاحية غير كافية - متاح للمدير فقط"})
+
+    sub = db.get(db_mod.Subscriber, sub_id)
+    if not sub:
+        return JSONResponse(status_code=404, content={"success": False, "message": "المشترك غير موجود"})
+    if (sub.status or "").strip().lower() != "pending":
+        return JSONResponse(status_code=400, content={"success": False, "message": "هذا الطلب ليس في حالة انتظار القبول"})
+
+    reason = ""
+    try:
+        body = await request.json()
+        reason = str(body.get("reason") or "").strip()
+    except Exception:
+        pass
+    if not reason:
+        reason = "لم يتم قبول الطلب من قبل الإدارة."
+
+    try:
+        # 1. تحرير الرقم المحجوز
+        db.query(db_mod.SubscriberNumber).filter(
+            db_mod.SubscriberNumber.subscriber_id == sub.id
+        ).update({
+            db_mod.SubscriberNumber.is_reserved: False,
+            db_mod.SubscriberNumber.subscriber_id: None,
+        }, synchronize_session=False)
+        if sub.selected_number_id:
+            sel_num = db.get(db_mod.SubscriberNumber, sub.selected_number_id)
+            if sel_num:
+                sel_num.is_reserved = False
+                sel_num.subscriber_id = None
+            sub.selected_number_id = None
+        sub.subscriber_number = None
+
+        # 2. حذف الأقساط غير المسددة للطلب المرفوض
+        db.query(db_mod.Payment).filter(
+            db_mod.Payment.subscriber_id == sub.id,
+            db_mod.Payment.is_paid == False,
+        ).delete(synchronize_session=False)
+
+        # 3. تحديث الحالة إلى rejected مع حفظ سبب الرفض
+        sub.status = "rejected"
+        sub.exclusion_reason = reason
+        db.commit()
+        return JSONResponse(content={"success": True, "message": f"تم رفض طلب {sub.name} وتحرير الرقم المحجوز"})
+    except Exception as e:
+        db.rollback()
+        logger.exception("Admin reject pending subscriber failed: %s", e)
+        return JSONResponse(status_code=500, content={"success": False, "message": "حدث خطأ أثناء رفض الطلب"})
+
+
+# =====================================================================
 #  إدارة رأس المال في موقع الويب (متاح للمدير فقط - حسب الموسم النشط)
 # =====================================================================
 def _compute_default_winner_payout_web(w, cat_obj) -> float:
