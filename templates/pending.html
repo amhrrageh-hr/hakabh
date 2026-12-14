@@ -12,11 +12,11 @@
         :root {
             --primary: #d4af37;
             --bg-page: #f5efe6;
-            --bg-dark: #0d6b50;
-            --bg-card: #0f7a5c;
-            --border: #34d399;
-            --text-soft: #a7f3d0;
-            --glass: rgba(13, 107, 80, 0.95);
+            --bg-dark: #148562;
+            --bg-card: #189870;
+            --border: #6ee7b7;
+            --text-soft: #ecfdf5;
+            --glass: rgba(20, 133, 98, 0.95);
         }
 
         * { box-sizing: border-box; }
@@ -406,27 +406,27 @@
             <h1 class="text-3xl sm:text-4xl font-black text-white mb-3 leading-tight">
                 طلبك قيد المراجعة
             </h1>
-            <p class="greenish-white text-sm opacity-70 leading-relaxed mb-4">
+            <p class="greenish-white text-sm leading-relaxed mb-4">
                 لكي يتم قبولك بادر بتسديد اول قسط
             </p>
             
             <!-- العد التنازلي -->
             <div id="countdown-container" class="bg-red-900/30 border border-red-500/30 rounded-xl p-4 inline-block min-w-[250px]">
-                <p class="text-xs text-white/70 mb-2">الوقت المتبقي لإلغاء الحجز التلقائي:</p>
+                <p class="text-xs text-[#ecfdf5] mb-2">الوقت المتبقي لإلغاء الحجز التلقائي:</p>
                 <div id="countdown-timer" class="flex justify-center gap-2" dir="ltr">
                     <div class="flex flex-col items-center">
                         <span id="cd-hours" class="text-xl font-black text-red-400">00</span>
-                        <span class="text-[10px] text-white/50">ساعة</span>
+                        <span class="text-[10px] text-[#ecfdf5]/85">ساعة</span>
                     </div>
                     <span class="text-xl font-black text-red-400">:</span>
                     <div class="flex flex-col items-center">
                         <span id="cd-minutes" class="text-xl font-black text-red-400">00</span>
-                        <span class="text-[10px] text-white/50">دقيقة</span>
+                        <span class="text-[10px] text-[#ecfdf5]/85">دقيقة</span>
                     </div>
                     <span class="text-xl font-black text-red-400">:</span>
                     <div class="flex flex-col items-center">
                         <span id="cd-seconds" class="text-xl font-black text-red-400">00</span>
-                        <span class="text-[10px] text-white/50">ثانية</span>
+                        <span class="text-[10px] text-[#ecfdf5]/85">ثانية</span>
                     </div>
                 </div>
                 <p id="cd-expired" class="text-red-500 text-sm font-bold mt-2 hidden">انتهت مهلة السداد!</p>
@@ -436,35 +436,35 @@
         <!-- بطاقة المشترك -->
         <div class="info-card mb-6">
             <div class="info-row">
-                <span class="text-white/40 text-xs">الاسم الكامل</span>
+                <span class="text-[#ecfdf5]/85 text-xs">الاسم الكامل</span>
                 <span class="text-white font-bold text-sm">{{ sub.name }}</span>
             </div>
             <div class="info-row">
-                <span class="text-white/40 text-xs">الفئة المختارة</span>
+                <span class="text-[#ecfdf5]/85 text-xs">الفئة المختارة</span>
                 <span class="gold-text font-bold text-sm">{{ sub.category or '---' }}</span>
             </div>
             <div class="info-row">
-                <span class="text-white/40 text-xs">رقمك الدائم</span>
-                <span class="w-9 h-9 rounded-full bg-gradient-to-tr from-[var(--primary)] to-[#facc15] text-[var(--bg-dark)] font-black flex items-center justify-center text-sm shadow-lg">
+                <span class="text-[#ecfdf5]/85 text-xs">رقمك الدائم</span>
+                <span class="w-9 h-9 rounded-full bg-gradient-to-tr from-[var(--primary)] to-[#facc15] text-[#0b4f3a] font-black flex items-center justify-center text-sm shadow-lg">
                     {{ sub.subscriber_number or '---' }}
                 </span>
             </div>
             {% if category_info %}
             <div class="info-row">
-                <span class="text-white/40 text-xs">مبلغ القسط الأول</span>
-                <span class="text-green-400 font-black text-base">{{ "{:,.0f}".format(category_info.amount) }} ريال</span>
+                <span class="text-[#ecfdf5]/85 text-xs">مبلغ القسط الأول</span>
+                <span class="text-green-300 font-black text-base">{{ "{:,.0f}".format(category_info.amount) }} ريال</span>
             </div>
             {% endif %}
             <div class="info-row">
-                <span class="text-white/40 text-xs">رقم الهاتف</span>
-                <span class="text-white/70 text-sm">{{ sub.phone }}</span>
+                <span class="text-[#ecfdf5]/85 text-xs">رقم الهاتف</span>
+                <span class="text-white text-sm">{{ sub.phone }}</span>
             </div>
         </div>
 
         <!-- ====== شريط التمرير ====== -->
         <div class="mb-8">
             <div class="flex justify-between items-end mb-3">
-                <p class="text-xs text-white/40 uppercase tracking-widest">مسار طلبك</p>
+                <p class="text-xs text-[#ecfdf5]/85 uppercase tracking-widest">مسار طلبك</p>
                 <span id="progress-label" class="text-[10px] gold-text font-bold">قيد المراجعة</span>
             </div>
 
@@ -500,20 +500,20 @@
             <!-- نص المرحلة الحالية -->
             <div class="flex items-center gap-2 mt-3">
                 <div class="w-1.5 h-1.5 rounded-full bg-yellow-400 animate-pulse"></div>
-                <p class="text-[11px] text-white/40" id="progress-sub-label">تم تسجيل طلبك بنجاح، ننتظر موافقة الإدارة...</p>
+                <p class="text-[11px] text-[#ecfdf5]/85" id="progress-sub-label">تم تسجيل طلبك بنجاح، ننتظر موافقة الإدارة...</p>
             </div>
         </div>
         <!-- ================================ -->
 
         <!-- خطوات القبول -->
         <div class="space-y-3 mb-8">
-            <p class="text-xs text-white/40 uppercase tracking-widest mb-4 text-center">خطوات الانضمام</p>
+            <p class="text-xs text-[#ecfdf5]/85 uppercase tracking-widest mb-4 text-center">خطوات الانضمام</p>
 
             <div class="step-item">
                 <div class="step-number">1</div>
                 <div>
                     <p class="text-white font-bold text-sm mb-1">تسديد أول قسط</p>
-                    <p class="text-white/40 text-xs leading-relaxed">
+                    <p class="text-[#ecfdf5]/90 text-xs leading-relaxed">
                         بادر بتحويل مبلغ
                         {% if category_info %}<span class="gold-text font-bold">{{ "{:,.0f}".format(category_info.amount) }} ريال</span>{% else %}<span class="gold-text font-bold">القسط الأول</span>{% endif %}
                         إلى حساب المنظومة
@@ -525,10 +525,10 @@
                 <div class="step-number">2</div>
                 <div>
                     <p class="text-white font-bold text-sm mb-1">إبلاغ الإدارة</p>
-                    <p class="text-white/40 text-xs leading-relaxed">
+                    <p class="text-[#ecfdf5]/90 text-xs leading-relaxed">
                         أرسل إيصال التحويل للإدارة على الرقم
                         <a href="tel:782661513" dir="ltr" class="gold-text font-bold underline mx-1">782661513</a>
-                        (<a href="https://wa.me/967782661513" target="_blank" rel="noopener noreferrer" class="text-emerald-300 font-bold underline">واتساب</a>)
+                        (<a href="https://wa.me/967782661513" target="_blank" rel="noopener noreferrer" class="text-emerald-200 font-bold underline">واتساب</a>)
                         مع ذكر رقمك الدائم
                     </p>
                 </div>
@@ -538,13 +538,13 @@
                 <div class="step-number">3</div>
                 <div>
                     <p class="text-white font-bold text-sm mb-1">انتظار التفعيل</p>
-                    <p class="text-white/40 text-xs leading-relaxed">ستُفعَّل عضويتك تلقائياً بعد مراجعة الإدارة، وستنتقل مباشرةً للوحة التحكم</p>
+                    <p class="text-[#ecfdf5]/90 text-xs leading-relaxed">ستُفعَّل عضويتك تلقائياً بعد مراجعة الإدارة، وستنتقل مباشرةً للوحة التحكم</p>
                 </div>
             </div>
         </div>
 
         <!-- مؤشر المراقبة التلقائية -->
-        <div class="flex items-center justify-center gap-2 mb-8 text-xs text-white/30">
+        <div class="flex items-center justify-center gap-2 mb-8 text-xs text-[#ecfdf5]/80">
             <div class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></div>
             <span id="ws-status-text">جاري مراقبة حالة طلبك تلقائياً...</span>
         </div>
