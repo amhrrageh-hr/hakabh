@@ -14,11 +14,11 @@
         :root {
             --primary: #d4af37;
             --bg-page: #f5efe6;
-            --bg-dark: #148562;
-            --bg-card: #189870;
-            --border: #6ee7b7;
+            --bg-dark: #169B4A;
+            --bg-card: #1DA851;
+            --border: #25D366;
             --text-soft: #ecfdf5;
-            --glass: rgba(20, 133, 98, 0.94);
+            --glass: rgba(22, 155, 74, 0.95);
         }
 
         body {
@@ -29,11 +29,11 @@
         }
 
         .page-title {
-            color: #11694e;
+            color: #128C7E;
         }
 
         .page-subtitle {
-            color: #2b594a;
+            color: #235c4d;
         }
 
         .page-gold {
@@ -484,7 +484,7 @@
         <div class="text-center mb-16">
             {% if current_season %}
             <div
-                class="inline-flex flex-wrap items-center justify-center gap-2 bg-[#148562] border border-[#d4af37]/50 text-[#fde047] px-4 py-1.5 rounded-full text-xs font-bold mb-3 shadow-sm">
+                class="inline-flex flex-wrap items-center justify-center gap-2 bg-[#169B4A] border border-[#25D366]/70 text-[#fde047] px-4 py-1.5 rounded-full text-xs font-bold mb-3 shadow-sm">
                 {% if is_early_registration %}
                 <span>🚀 التسجيل المبكر مفتوح — {{ current_season.name }}</span>
                 {% if current_season.start_date %}

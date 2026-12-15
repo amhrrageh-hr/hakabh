@@ -7,11 +7,11 @@
     --accent: #34d399;
     --danger: #ef4444;
     --background: #f5efe6;
-    --surface: rgba(24, 152, 112, 0.94);
+    --surface: rgba(29, 168, 81, 0.95);
     --text: #f8fafc;
     --text-muted: #ecfdf5;
-    --glass: rgba(24, 152, 112, 0.94);
-    --glass-border: rgba(110, 231, 183, 0.55);
+    --glass: rgba(29, 168, 81, 0.95);
+    --glass-border: rgba(37, 211, 102, 0.65);
 }
 
 * {
@@ -222,7 +222,7 @@ input:focus, select:focus {
 }
 
 .stat-card:hover {
-    background: rgba(20, 133, 98, 0.98);
+    background: rgba(22, 155, 74, 0.98);
     transform: translateY(-5px);
     border-color: var(--primary);
 }
