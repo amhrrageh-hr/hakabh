@@ -14,11 +14,11 @@
         :root {
             --primary: #d4af37;
             --bg-page: #f5efe6;
-            --bg-dark: #169B4A;
-            --bg-card: #1DA851;
-            --border: #25D366;
-            --text-soft: #ecfdf5;
-            --glass: rgba(22, 155, 74, 0.95);
+            --bg-dark: #0b3b28;
+            --bg-card: #0f4932;
+            --border: rgba(212, 175, 55, 0.45);
+            --text-soft: #f3efe4;
+            --glass: rgba(15, 73, 50, 0.94);
         }
 
         body {
@@ -29,11 +29,11 @@
         }
 
         .page-title {
-            color: #128C7E;
+            color: #0b3b28;
         }
 
         .page-subtitle {
-            color: #235c4d;
+            color: #2f4f42;
         }
 
         .page-gold {
@@ -49,9 +49,9 @@
         }
 
         .bg-card {
-            background-color: var(--bg-card);
-            border: 1px solid var(--border);
-            box-shadow: 0 12px 30px rgba(13, 107, 80, 0.14);
+            background: linear-gradient(160deg, #115238 0%, #0b3b28 100%);
+            border: 1px solid rgba(212, 175, 55, 0.35);
+            box-shadow: 0 14px 32px rgba(11, 59, 40, 0.16);
         }
 
         .active-tab {
@@ -85,13 +85,14 @@
 
         /* Primary Button */
         .btn-gold {
-            background-color: var(--primary);
-            color: #0b4f3a;
+            background: linear-gradient(135deg, #ead07a 0%, #d4af37 55%, #b88b1e 100%);
+            color: #0b3b28;
             font-weight: 800;
             border-radius: 12px;
             padding: 1rem;
             transition: all 0.3s ease;
             text-align: center;
+            box-shadow: 0 6px 18px rgba(212, 175, 55, 0.25);
         }
 
         .btn-gold:hover {
@@ -139,7 +140,7 @@
 <body class="min-h-screen">
     <!-- الشريط العلوي -->
     <nav
-        class="sticky top-0 z-50 bg-[var(--bg-dark)] border-b border-[var(--border)] px-3 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-y-3">
+        class="sticky top-0 z-50 bg-[var(--bg-dark)] text-white border-b border-[var(--border)] px-3 sm:px-6 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-y-3 shadow-lg">
         <div onclick="showTab('home')" role="button" tabindex="0"
             class="flex items-center gap-2 sm:gap-3 cursor-pointer hover:opacity-90 transition-opacity">
             <img src="/static/brand_logo.jpg" alt="شعار هكبة المليون الأسبوعية"
@@ -183,19 +184,20 @@
     </nav>
 
     <!-- تبويب الرئيسية -->
-    <section id="content-home" class="tab-content px-6 py-20 flex flex-col items-center text-center">
-        <p class="page-gold text-xl font-bold mb-4">منظومة ادخار رقمية </p>
-        <h1 class="text-6xl md:text-8xl font-extrabold mb-2 page-title">هكبة المليون</h1>
-        <h2 class="page-gold text-5xl md:text-7xl font-extrabold mb-8">الاسبوعية</h2>
-        <p class="page-title opacity-90 text-2xl font-bold mb-6">طريقك نحو الادخار الامثل</p>
-        <p class="page-subtitle text-lg mb-12">موسم من 49 اسبوعا .مجموعات من 49 عضوا . هوية رقمية ثابتة .
+    <section id="content-home" class="tab-content px-6 py-20 flex flex-col items-center text-center text-white border-b-2 border-[#d4af37]/45"
+        style="background: radial-gradient(circle at 20% 20%, rgba(212, 175, 55, 0.14) 0%, transparent 45%), linear-gradient(135deg, #0b3b28 0%, #125138 60%, #0a3524 100%);">
+        <p class="text-[#ead07a] text-xl font-bold mb-4">منظومة ادخار رقمية </p>
+        <h1 class="text-6xl md:text-8xl font-extrabold mb-2 text-white">هكبة المليون</h1>
+        <h2 class="text-[#ead07a] text-5xl md:text-7xl font-extrabold mb-8">الاسبوعية</h2>
+        <p class="text-[#f3efe4] text-2xl font-bold mb-6">طريقك نحو الادخار الامثل</p>
+        <p class="text-[#e6dfd1] text-lg mb-12">موسم من 49 اسبوعا .مجموعات من 49 عضوا . هوية رقمية ثابتة .
             سحب اسبوعي شفاف
         </p>
         <div class="flex flex-col md:flex-row gap-4 justify-center items-center">
             <button onclick="scrollToRegistration()"
-                class="btn-gold px-12 py-4 text-xl shadow-xl shadow-[var(--primary)]/20">ابدأ رحلتك بالانضمام</button>
+                class="btn-gold px-12 py-4 text-xl shadow-xl shadow-[#d4af37]/25">ابدأ رحلتك بالانضمام</button>
             <button onclick="showTab('how-it-works')"
-                class="border border-[#0d6b50]/30 text-[#0d5440] px-8 py-4 rounded-xl font-bold text-lg hover:bg-[#0d6b50]/10 transition-all">كيف
+                class="border border-[#d4af37]/50 bg-white/5 text-[#f3efe4] px-8 py-4 rounded-xl font-bold text-lg hover:bg-white/10 transition-all">كيف
                 تعمل هكبة المليون</button>
         </div>
     </section>
@@ -478,7 +480,7 @@
         <div class="text-center mb-16">
             {% if current_season %}
             <div
-                class="inline-flex flex-wrap items-center justify-center gap-2 bg-[#169B4A] border border-[#25D366]/70 text-[#fde047] px-4 py-1.5 rounded-full text-xs font-bold mb-3 shadow-sm">
+                class="inline-flex flex-wrap items-center justify-center gap-2 bg-[#0b3b28] border border-[#d4af37]/60 text-[#ead07a] px-4 py-1.5 rounded-full text-xs font-bold mb-3 shadow-sm">
                 {% if is_early_registration %}
                 <span>🚀 التسجيل المبكر مفتوح — {{ current_season.name }}</span>
                 {% if current_season.start_date %}

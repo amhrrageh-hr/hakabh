@@ -2,17 +2,17 @@
 
         :root {
             /* Brand Identity Colors */
-            --primary: #10b981;
-            --primary-dark: #059669;
-            --primary-deep: #064e3b;
-            --primary-light: #ecfdf5;
-            --primary-border: #a7f3d0;
-            --primary-glow: rgba(16, 185, 129, 0.25);
+            --primary: #0f4932;
+            --primary-dark: #0b3b28;
+            --primary-deep: #07291b;
+            --primary-light: #eef6f2;
+            --primary-border: #a7c9b8;
+            --primary-glow: rgba(15, 73, 50, 0.25);
 
-            --gold: #d97706;
-            --gold-dark: #b45309;
-            --gold-light: #fffbeb;
-            --gold-border: #fde68a;
+            --gold: #c6972a;
+            --gold-dark: #9a7212;
+            --gold-light: #fbf6e8;
+            --gold-border: #ead07a;
 
             --blue: #2563eb;
             --blue-dark: #1d4ed8;
