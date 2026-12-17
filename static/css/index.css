@@ -142,7 +142,7 @@ label {
 input, select {
     width: 100%;
     padding: 1rem 1.4rem;
-    background: rgba(2, 6, 23, 0.5);
+    background: rgba(11, 59, 40, 0.75);
     border: 1px solid var(--glass-border);
     border-radius: 16px;
     color: white;
@@ -153,7 +153,7 @@ input, select {
 input:focus, select:focus {
     outline: none;
     border-color: var(--primary);
-    background: rgba(15, 23, 42, 0.8);
+    background: rgba(11, 59, 40, 0.95);
     box-shadow: 0 0 0 4px var(--primary-glow);
     transform: translateY(-2px);
 }

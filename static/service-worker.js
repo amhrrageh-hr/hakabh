@@ -1,4 +1,4 @@
-const CACHE_NAME = 'million-hakbah-cache-v2';
+const CACHE_NAME = 'million-hakbah-cache-v3';
 const OFFLINE_URL = '/offline';
 const PRECACHE_URLS = [
   '/',
