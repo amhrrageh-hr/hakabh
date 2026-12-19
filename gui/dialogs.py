@@ -1543,7 +1543,7 @@ class DrawAnimationDialog(QDialog):
             p_range = info.get("grand_period_range", "")
             range_txt = f"  ({p_range})" if p_range else ""
             step_lbl = QLabel(
-                f"👑 الفئة ({self.current_cat_index + 1} من {len(self.categories)}) — {self.draw_name}{range_txt} | سداد كامل الأقساط (سماح حتى 3 أقساط مسددة متأخراً)"
+                f"👑 الفئة ({self.current_cat_index + 1} من {len(self.categories)}) — {self.draw_name}{range_txt}"
             )
             main_title = QLabel(
                 f"📋 تقرير فئة: {cat_name}  |  عدد الفائزين من هذه الفئة: ({self._cat_winners_target})"
