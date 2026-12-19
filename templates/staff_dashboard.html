@@ -89,6 +89,9 @@
             <button class="tab-btn" onclick="switchMainTab('pending-subs-tab', this); loadPendingSubscribers();">
                 <span>📝</span> طلبات التسجيل <span id="pending-subs-badge" style="display:none;background:#ef4444;color:#fff;border-radius:999px;padding:1px 7px;font-size:0.74rem;margin-right:4px;">0</span>
             </button>
+            <button class="tab-btn" onclick="switchMainTab('subs-report-tab', this); loadSubscribersReport();">
+                <span>📋</span> كشف المسجلين
+            </button>
             <button class="tab-btn" onclick="switchMainTab('capital-tab', this); loadCapitalTab();">
                 <span>💰</span> إدارة رأس المال
             </button>
@@ -1120,6 +1123,78 @@
         </div>
 
         <!-- ══════════════════════════════════════════════════ -->
+        <!-- TAB: كشف المسجلين / المشتركين (للمدير فقط)        -->
+        <!-- ══════════════════════════════════════════════════ -->
+        <div id="subs-report-tab" class="tab-pane">
+            <div class="admin-card" style="padding: 20px;">
+                <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;">
+                    <div>
+                        <h3 class="admin-card-title" style="margin:0;"><span>📋</span> كشف المسجلين في النظام</h3>
+                        <p class="admin-card-desc" style="margin:4px 0 0;">معاينة وتصدير كشف المشتركين بصيغة PDF أو Excel/CSV حسب الموسم المختار (بدون المرفوضين)</p>
+                    </div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                        <button type="button" class="btn-compact btn-primary" onclick="downloadSubscribersReport('pdf')">📄 تحميل كشف PDF</button>
+                        <button type="button" class="btn-compact btn-excel" onclick="downloadSubscribersReport('csv')">📊 تحميل Excel / CSV</button>
+                    </div>
+                </div>
+
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end;margin-bottom:14px;">
+                    <div class="form-group" style="margin:0;">
+                        <label for="sr-category" style="font-size:0.84rem;font-weight:700;">الفئة / المجموعة:</label>
+                        <select id="sr-category" class="compact-select" style="width:100%;" onchange="loadSubscribersReport()">
+                            <option value="الكل">كل الفئات</option>
+                            {% for category in categories %}
+                            <option value="{{ category.name }}">{{ category.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label for="sr-status" style="font-size:0.84rem;font-weight:700;">حالة المشترك:</label>
+                        <select id="sr-status" class="compact-select" style="width:100%;" onchange="loadSubscribersReport()">
+                            <option value="accepted">المقبولون فقط</option>
+                            <option value="excluded">المستبعدون فقط</option>
+                            <option value="pending">قيد المراجعة</option>
+                            <option value="all">الجميع (بدون المرفوضين)</option>
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label for="sr-search" style="font-size:0.84rem;font-weight:700;">بحث سريع:</label>
+                        <input type="text" id="sr-search" class="compact-input" style="width:100%;" placeholder="الاسم، الهاتف، الرقم..." oninput="debounceSubscribersReport()">
+                    </div>
+                    <button type="button" class="btn-compact btn-outline" onclick="loadSubscribersReport()">🔄 تحديث المعاينة</button>
+                </div>
+
+                <div id="sr-summary-bar" style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px;font-size:0.86rem;font-weight:800;color:#0b3b28;">
+                    <span id="sr-count-badge" style="background:#eef6f2;border:1px solid #a7c9b8;padding:6px 12px;border-radius:10px;">العدد: 0</span>
+                    <span id="sr-paid-badge" style="background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;padding:6px 12px;border-radius:10px;">إجمالي المسدد: 0 ر.ي</span>
+                    <span id="sr-due-badge" style="background:#fef3c7;border:1px solid #fde68a;color:#92400e;padding:6px 12px;border-radius:10px;">المتبقي المستحق: 0 ر.ي</span>
+                </div>
+
+                <div class="table-responsive">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>م</th>
+                                <th>رقم الحساب</th>
+                                <th>الاسم الكامل</th>
+                                <th>رقم الهاتف</th>
+                                <th>الفئة / المجموعة</th>
+                                <th>الحالة</th>
+                                <th>إجمالي المسدد</th>
+                                <th>المتبقي المستحق</th>
+                            </tr>
+                        </thead>
+                        <tbody id="sr-tbody">
+                            <tr>
+                                <td colspan="8" style="text-align:center;padding:24px;color:#64748b;">اختر الفلاتر واضغط تحديث لعرض الكشف</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- ══════════════════════════════════════════════════ -->
         <!-- TAB: إدارة رأس المال (للمدير فقط)                -->
         <!-- ══════════════════════════════════════════════════ -->
         <div id="capital-tab" class="tab-pane">
@@ -1697,6 +1772,79 @@
 
         // جلب عدد الطلبات المعلقة فور فتح لوحة المدير لإظهار الشارة
         loadPendingSubscribers();
+
+        // ── كشف المسجلين / المشتركين (للمدير فقط) ──
+        let _srDebounceTimer = null;
+
+        function debounceSubscribersReport() {
+            if (_srDebounceTimer) clearTimeout(_srDebounceTimer);
+            _srDebounceTimer = setTimeout(loadSubscribersReport, 260);
+        }
+
+        function _srBuildParams() {
+            const params = new URLSearchParams();
+            const cat = document.getElementById('sr-category')?.value || 'الكل';
+            const st = document.getElementById('sr-status')?.value || 'accepted';
+            const srch = (document.getElementById('sr-search')?.value || '').trim();
+            if (cat && cat !== 'الكل') params.set('category', cat);
+            if (st) params.set('status', st);
+            if (srch) params.set('search', srch);
+            return params;
+        }
+
+        async function loadSubscribersReport() {
+            const tbody = document.getElementById('sr-tbody');
+            const params = _srBuildParams();
+            if (tbody) {
+                tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;color:#64748b;">جاري تحميل كشف المسجلين...</td></tr>';
+            }
+            try {
+                const res = await fetch('/api/admin/subscribers-report?' + params.toString(), { cache: 'no-store' });
+                if (!res.ok) return;
+                const data = await res.json();
+                const items = Array.isArray(data.items) ? data.items : [];
+
+                const countEl = document.getElementById('sr-count-badge');
+                const paidEl = document.getElementById('sr-paid-badge');
+                const dueEl = document.getElementById('sr-due-badge');
+                if (countEl) countEl.textContent = `العدد: ${data.count || 0}`;
+                if (paidEl) paidEl.textContent = `إجمالي المسدد: ${Number(data.total_paid || 0).toLocaleString()} ر.ي`;
+                if (dueEl) dueEl.textContent = `المتبقي المستحق: ${Number(data.total_due || 0).toLocaleString()} ر.ي`;
+
+                if (!tbody) return;
+                if (items.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:#64748b;font-weight:700;">لا يوجد مشتركون مطابقون للفلاتر المحددة</td></tr>';
+                    return;
+                }
+
+                tbody.innerHTML = items.map(it => {
+                    const stBg = it.status_key === 'accepted' ? '#ecfdf5' : (it.status_key === 'excluded' ? '#fef2f2' : '#fef3c7');
+                    const stColor = it.status_key === 'accepted' ? '#065f46' : (it.status_key === 'excluded' ? '#991b1b' : '#92400e');
+                    return `
+                        <tr>
+                            <td>${it.index}</td>
+                            <td><span style="background:#fef3c7;color:#92400e;border:1px solid #fde68a;padding:2px 8px;border-radius:999px;font-size:0.8rem;font-weight:900;">#${_escPending(it.subscriber_number)}</span></td>
+                            <td style="font-weight:800;color:#0f172a;">${_escPending(it.name)}</td>
+                            <td dir="ltr" style="text-align:right;">${_escPending(it.phone)}</td>
+                            <td>${_escPending(it.category)}</td>
+                            <td><span style="background:${stBg};color:${stColor};padding:2px 9px;border-radius:999px;font-size:0.78rem;font-weight:800;">${_escPending(it.status_label)}</span></td>
+                            <td style="color:#065f46;font-weight:800;">${Number(it.total_paid || 0).toLocaleString()} ر.ي</td>
+                            <td style="color:#b45309;font-weight:800;">${Number(it.total_due || 0).toLocaleString()} ر.ي</td>
+                        </tr>
+                    `;
+                }).join('');
+            } catch (e) {
+                if (tbody) {
+                    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:#dc2626;">تعذر تحميل كشف المسجلين</td></tr>';
+                }
+            }
+        }
+
+        function downloadSubscribersReport(fmt) {
+            const params = _srBuildParams();
+            params.set('fmt', fmt || 'pdf');
+            window.location.href = '/api/admin/subscribers-report/export?' + params.toString();
+        }
     </script>
     <script src="/static/js/staff_draw.js?v=2.9"></script>
     <script src="/static/js/staff_capital.js?v=1.1"></script>

@@ -3494,6 +3494,286 @@ async def reject_admin_pending_subscriber(
 
 
 # =====================================================================
+#  كشف المسجلين / المشتركين (متاح للمدير فقط - معاينة + PDF + CSV/Excel)
+# =====================================================================
+def _query_admin_subscribers_report(db: Session, season_id, category: str = "", status: str = "accepted", search: str = ""):
+    """استعلام موحّد لكشف المشتركين مع استبعاد المرفوضين (rejected) دائماً."""
+    q = db.query(db_mod.Subscriber).filter(
+        (db_mod.Subscriber.status == None) | (func.lower(db_mod.Subscriber.status) != "rejected")
+    )
+    if season_id:
+        q = q.filter(db_mod.Subscriber.season_id == season_id)
+
+    cat_clean = (category or "").strip()
+    if cat_clean and cat_clean != "الكل":
+        q = q.filter(db_mod.Subscriber.category == cat_clean)
+
+    st_clean = (status or "accepted").strip().lower()
+    if st_clean in ("accepted", "pending", "excluded"):
+        q = q.filter(func.lower(db_mod.Subscriber.status) == st_clean)
+
+    srch = (search or "").strip()
+    if srch:
+        pat = f"%{srch}%"
+        q = q.filter(
+            or_(
+                db_mod.Subscriber.name.ilike(pat),
+                db_mod.Subscriber.phone.ilike(pat),
+                db_mod.Subscriber.subscriber_number.ilike(pat),
+            )
+        )
+
+    subs = q.order_by(
+        db_mod.Subscriber.category.asc(),
+        db_mod.Subscriber.subscriber_number.asc(),
+        db_mod.Subscriber.name.asc(),
+    ).all()
+
+    if not subs:
+        return []
+
+    sub_ids = [s.id for s in subs]
+    paid_map = dict(
+        db.query(db_mod.Payment.subscriber_id, func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+        .filter(db_mod.Payment.subscriber_id.in_(sub_ids), db_mod.Payment.is_paid == True)
+        .group_by(db_mod.Payment.subscriber_id).all()
+    )
+    now_dt = datetime.datetime.now()
+    due_map = dict(
+        db.query(db_mod.Payment.subscriber_id, func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+        .filter(
+            db_mod.Payment.subscriber_id.in_(sub_ids),
+            db_mod.Payment.is_paid == False,
+            db_mod.Payment.due_date <= now_dt,
+        )
+        .group_by(db_mod.Payment.subscriber_id).all()
+    )
+
+    st_labels = {
+        "accepted": "مقبول",
+        "pending": "قيد المراجعة",
+        "excluded": "مستبعد",
+    }
+    rows = []
+    for idx, s in enumerate(subs, 1):
+        st_key = (s.status or "accepted").strip().lower()
+        rows.append({
+            "index": idx,
+            "id": int(s.id),
+            "subscriber_number": s.subscriber_number or "-",
+            "name": s.name or "",
+            "phone": s.phone or "",
+            "category": s.category or "-",
+            "status_key": st_key,
+            "status_label": st_labels.get(st_key, s.status or "مقبول"),
+            "total_paid": float(paid_map.get(s.id, 0.0) or 0.0),
+            "total_due": float(due_map.get(s.id, 0.0) or 0.0),
+            "created_at": s.created_at.strftime("%Y-%m-%d") if getattr(s, "created_at", None) else "—",
+        })
+    return rows
+
+
+@app.get("/api/admin/subscribers-report")
+async def get_admin_subscribers_report(
+    request: Request,
+    category: str = "",
+    status: str = "accepted",
+    search: str = "",
+    db: Session = Depends(get_db),
+):
+    """معاينة كشف المسجلين في لوحة المدير (بدون المرفوضين)."""
+    if not _is_manager(request, db):
+        return JSONResponse(status_code=403, content={"success": False, "error": "صلاحية غير كافية - متاح للمدير فقط"})
+
+    curr_s = _get_admin_selected_season(request, db)
+    season_id = curr_s.id if curr_s else None
+    rows = _query_admin_subscribers_report(db, season_id, category=category, status=status, search=search)
+    return JSONResponse(content={
+        "success": True,
+        "season_name": curr_s.name if curr_s else "كل المواسم",
+        "count": len(rows),
+        "total_paid": sum(r["total_paid"] for r in rows),
+        "total_due": sum(r["total_due"] for r in rows),
+        "items": rows,
+    })
+
+
+@app.get("/api/admin/subscribers-report/export")
+async def export_admin_subscribers_report(
+    request: Request,
+    fmt: str = "pdf",
+    category: str = "",
+    status: str = "accepted",
+    search: str = "",
+    db: Session = Depends(get_db),
+):
+    """تصدير كشف المسجلين بصيغة PDF عربي منسّق أو CSV/Excel (UTF-8 BOM) للمدير فقط."""
+    if not _is_manager(request, db):
+        return JSONResponse(status_code=403, content={"success": False, "error": "صلاحية غير كافية - متاح للمدير فقط"})
+
+    curr_s = _get_admin_selected_season(request, db)
+    season_id = curr_s.id if curr_s else None
+    season_name = curr_s.name if curr_s else "كل المواسم"
+    rows = _query_admin_subscribers_report(db, season_id, category=category, status=status, search=search)
+
+    status_titles = {
+        "accepted": "المقبولون",
+        "pending": "قيد المراجعة",
+        "excluded": "المستبعدون",
+        "all": "الجميع (بدون المرفوضين)",
+    }
+    st_title = status_titles.get((status or "accepted").strip().lower(), "المقبولون")
+    cat_title = category.strip() if (category and category.strip() != "الكل") else "كل الفئات"
+    fmt_clean = (fmt or "pdf").strip().lower()
+
+    if fmt_clean in ("csv", "excel", "xlsx"):
+        import csv
+        from io import StringIO
+        sio = StringIO()
+        writer = csv.writer(sio)
+        writer.writerow(["م", "رقم الحساب", "الاسم الكامل", "رقم الهاتف", "الفئة / المجموعة", "الحالة", "إجمالي المسدد (ر.ي)", "المتبقي المستحق (ر.ي)", "تاريخ التسجيل"])
+        for r in rows:
+            writer.writerow([
+                r["index"],
+                r["subscriber_number"],
+                r["name"],
+                r["phone"],
+                r["category"],
+                r["status_label"],
+                f"{r['total_paid']:.2f}",
+                f"{r['total_due']:.2f}",
+                r["created_at"],
+            ])
+        csv_bytes = ("\ufeff" + sio.getvalue()).encode("utf-8")
+        return StreamingResponse(
+            BytesIO(csv_bytes),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="subscribers_report.csv"'},
+        )
+
+    # ── تصدير PDF عربي رسمي ──
+    from reportlab.lib.colors import HexColor, white, black
+    buffer = BytesIO()
+    c = canvas.Canvas(buffer, pagesize=A4)
+    W, H = A4
+    M = 28
+
+    font_name = "ArabicFont"
+    possible_font_paths = [
+        os.path.join(STATIC_DIR, "tahoma.ttf"),
+        os.path.join(STATIC_DIR, "arial.ttf"),
+        "C:/Windows/Fonts/arial.ttf",
+        "C:/Windows/Fonts/tahoma.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]
+    font_path = next((p for p in possible_font_paths if os.path.exists(p)), None)
+    if font_path and font_name not in pdfmetrics.getRegisteredFontNames():
+        try:
+            pdfmetrics.registerFont(TTFont(font_name, font_path))
+        except Exception:
+            font_name = "Helvetica"
+    elif font_name not in pdfmetrics.getRegisteredFontNames():
+        font_name = "Helvetica"
+
+    def _ar(txt):
+        try:
+            return get_display(reshape(str(txt or "")))
+        except Exception:
+            return str(txt or "")
+
+    DARK_GREEN = HexColor("#0b3b28")
+    GOLD = HexColor("#d4af37")
+    ROW_ALT = HexColor("#f5efe6")
+    BORDER_CLR = HexColor("#cbd5e1")
+    TEXT_CLR = HexColor("#0f291e")
+
+    now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+    page_num = 1
+
+    # مواقع الأعمدة من اليسار لليمين (لأن العرض عربي RTL)
+    col_centers = [M + 35, M + 90, M + 150, M + 215, M + 295, M + 380, M + 468, W - M - 20]
+    col_headers = ["المتبقي", "المسدد", "الحالة", "الفئة", "الهاتف", "الاسم الكامل", "الحساب", "م"]
+
+    def _draw_page_header(pno):
+        c.setFillColor(DARK_GREEN)
+        c.rect(0, H - 86, W, 86, fill=1, stroke=0)
+        c.setFillColor(GOLD)
+        c.rect(0, H - 89, W, 3, fill=1, stroke=0)
+        c.setFont(font_name, 16)
+        c.drawRightString(W - M, H - 36, _ar("كشف المسجلين — هكبة المليون الأسبوعية"))
+        c.setFillColor(white)
+        c.setFont(font_name, 9)
+        c.drawRightString(W - M, H - 56, _ar(f"الموسم: {season_name}   |   الفئة: {cat_title}   |   الحالة: {st_title}"))
+        c.drawRightString(W - M, H - 72, _ar(f"العدد الإجمالي: {len(rows)}   |   تاريخ الاستخراج: {now_str}"))
+        c.drawString(M, H - 72, _ar(f"صفحة {pno}"))
+
+        yy = H - 108
+        c.setFillColor(DARK_GREEN)
+        c.rect(M, yy - 22, W - 2 * M, 22, fill=1, stroke=0)
+        c.setFillColor(GOLD)
+        c.setFont(font_name, 8.5)
+        for hx, htxt in zip(col_centers, col_headers):
+            c.drawCentredString(hx, yy - 15, _ar(htxt))
+        return yy - 22
+
+    y = _draw_page_header(page_num)
+    tot_paid = 0.0
+    tot_due = 0.0
+
+    for idx, r in enumerate(rows):
+        if y < M + 42:
+            c.showPage()
+            page_num += 1
+            y = _draw_page_header(page_num)
+        if idx % 2 == 1:
+            c.setFillColor(ROW_ALT)
+            c.rect(M, y - 20, W - 2 * M, 20, fill=1, stroke=0)
+        c.setStrokeColor(BORDER_CLR)
+        c.setLineWidth(0.3)
+        c.line(M, y - 20, W - M, y - 20)
+
+        c.setFillColor(TEXT_CLR)
+        c.setFont(font_name, 7.8)
+        vals = [
+            f"{r['total_due']:,.0f}",
+            f"{r['total_paid']:,.0f}",
+            r["status_label"],
+            str(r["category"])[:16],
+            str(r["phone"]),
+            str(r["name"])[:24],
+            str(r["subscriber_number"]),
+            str(r["index"]),
+        ]
+        for vx, vtxt in zip(col_centers, vals):
+            c.drawCentredString(vx, y - 14, _ar(vtxt))
+        tot_paid += r["total_paid"]
+        tot_due += r["total_due"]
+        y -= 20
+
+    if y < M + 36:
+        c.showPage()
+        page_num += 1
+        y = _draw_page_header(page_num)
+
+    c.setFillColor(DARK_GREEN)
+    c.rect(M, y - 28, W - 2 * M, 26, fill=1, stroke=0)
+    c.setFillColor(GOLD)
+    c.setFont(font_name, 9.5)
+    c.drawCentredString(
+        W / 2, y - 18,
+        _ar(f"الإجمالي: {len(rows)} مشترك   |   إجمالي المسدد: {tot_paid:,.0f} ر.ي   |   إجمالي المتبقي: {tot_due:,.0f} ر.ي"),
+    )
+
+    c.save()
+    buffer.seek(0)
+    return StreamingResponse(
+        buffer,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="subscribers_report.pdf"'},
+    )
+
+
+# =====================================================================
 #  إدارة رأس المال في موقع الويب (متاح للمدير فقط - حسب الموسم النشط)
 # =====================================================================
 def _compute_default_winner_payout_web(w, cat_obj) -> float:
