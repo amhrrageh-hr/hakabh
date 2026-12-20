@@ -49,7 +49,9 @@ class ReportsDataLoader(QThread):
     def run(self):
         bg_db = db_mod.SessionLocal()
         try:
-            q_subs = bg_db.query(db_mod.Subscriber)
+            q_subs = bg_db.query(db_mod.Subscriber).filter(
+                (db_mod.Subscriber.status == None) | (func.lower(db_mod.Subscriber.status) != "rejected")
+            )
             q_cats = bg_db.query(db_mod.Category)
             if self.season_id and self.season_id != -1:
                 q_subs = q_subs.filter(db_mod.Subscriber.season_id == self.season_id)
@@ -253,7 +255,21 @@ class ReportsMixin:
         c_layout.addWidget(c_desc)
         btn_cat = QPushButton("📄 تصدير PDF رسمي"); btn_cat.setStyleSheet(pdf_btn_style); btn_cat.clicked.connect(self.generate_categories_report)
         c_layout.addWidget(btn_cat)
-        l_sub.addLayout(grid_sub); l_sub.addWidget(cat_card); l_sub.addStretch()
+
+        # Excluded Subscribers List Card
+        ex_sub_card = QFrame(); ex_sub_card.setObjectName("StatCard"); ex_sub_layout = QVBoxLayout(ex_sub_card); ex_sub_layout.setSpacing(14)
+        ex_sub_title = QLabel("🚫 قائمة المشتركين المستبعدين"); ex_sub_title.setObjectName("SectionTitle"); ex_sub_layout.addWidget(ex_sub_title)
+        ex_sub_desc = QLabel("تصدير كشف كامل بأسماء المشتركين المستبعدين في الموسم المحدد مع الفئة، رقم الحساب، الهاتف، تاريخ وسبب الاستبعاد، وإجمالي المدفوع والمتبقي."); ex_sub_desc.setWordWrap(True); ex_sub_desc.setStyleSheet("color: #94a3b8;")
+        ex_sub_layout.addWidget(ex_sub_desc)
+        ex_sub_btns = QHBoxLayout()
+        btn_ex_sub_excel = QPushButton("📊 تصدير Excel"); btn_ex_sub_excel.setStyleSheet(excel_btn_style); btn_ex_sub_excel.clicked.connect(lambda: self.generate_excluded_subscribers_report("excel"))
+        btn_ex_sub_pdf = QPushButton("📄 تصدير PDF"); btn_ex_sub_pdf.setStyleSheet(pdf_btn_style); btn_ex_sub_pdf.clicked.connect(lambda: self.generate_excluded_subscribers_report("pdf"))
+        ex_sub_btns.addWidget(btn_ex_sub_excel); ex_sub_btns.addWidget(btn_ex_sub_pdf)
+        ex_sub_layout.addLayout(ex_sub_btns)
+
+        grid_sub.addWidget(cat_card, 1, 0)
+        grid_sub.addWidget(ex_sub_card, 1, 1)
+        l_sub.addLayout(grid_sub); l_sub.addStretch()
         tab_sub.setWidget(con_sub)
         tabs.addTab(tab_sub, "تقارير المشتركين")
 
@@ -1293,10 +1309,172 @@ class ReportsMixin:
             ModernDialog(self, "نجاح", f"تم تصدير التقرير بنجاح إلى:\n{file_path}").exec()
         except Exception as e:
             ModernDialog(self, "خطأ", str(e)).exec()
+    def generate_excluded_subscribers_report(self, fmt="excel"):
+        """تصدير تقرير قائمة المشتركين المستبعدين للموسم المحدد بصيغة Excel أو PDF."""
+        try:
+            self.db.expire_all()
+            season_id = self._get_reports_season_id()
+            season_lbl = self._get_reports_season_label(season_id)
+
+            q_ex = self.db.query(db_mod.Subscriber).filter(
+                func.lower(db_mod.Subscriber.status) == "excluded"
+            )
+            if season_id and season_id != -1:
+                q_ex = q_ex.filter(db_mod.Subscriber.season_id == season_id)
+
+            ex_subs = q_ex.order_by(
+                db_mod.Subscriber.category,
+                db_mod.Subscriber.subscriber_number,
+                db_mod.Subscriber.name
+            ).all()
+
+            if not ex_subs:
+                ModernDialog(self, "تنبيه", f"لا يوجد مشتركون مستبعدون في ({season_lbl}).").exec()
+                return
+
+            ex_ids = [s.id for s in ex_subs]
+            paid_map = dict(
+                self.db.query(db_mod.Payment.subscriber_id, func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+                .filter(db_mod.Payment.subscriber_id.in_(ex_ids), db_mod.Payment.is_paid == True)
+                .group_by(db_mod.Payment.subscriber_id).all()
+            )
+            unpaid_map = dict(
+                self.db.query(db_mod.Payment.subscriber_id, func.coalesce(func.sum(db_mod.Payment.amount), 0.0))
+                .filter(db_mod.Payment.subscriber_id.in_(ex_ids), db_mod.Payment.is_paid == False)
+                .group_by(db_mod.Payment.subscriber_id).all()
+            )
+
+            cols = [
+                "م", "رقم الحساب", "الاسم", "رقم الهاتف", "الفئة / المجموعة",
+                "تاريخ الاستبعاد", "سبب الاستبعاد", "إجمالي المدفوع (ر.ي)", "غير المسدد (ر.ي)"
+            ]
+            rows = []
+            for idx, s in enumerate(ex_subs, 1):
+                ex_dt = getattr(s, "excluded_at", None)
+                ex_date_str = ex_dt.strftime("%Y-%m-%d") if isinstance(ex_dt, datetime.datetime) else "—"
+                rows.append({
+                    "م": idx,
+                    "رقم الحساب": s.subscriber_number or "-",
+                    "الاسم": s.name or "-",
+                    "رقم الهاتف": s.phone or "-",
+                    "الفئة / المجموعة": s.category or "-",
+                    "تاريخ الاستبعاد": ex_date_str,
+                    "سبب الاستبعاد": (getattr(s, "exclusion_reason", None) or "—").strip(),
+                    "إجمالي المدفوع (ر.ي)": float(paid_map.get(s.id, 0.0) or 0.0),
+                    "غير المسدد (ر.ي)": float(unpaid_map.get(s.id, 0.0) or 0.0),
+                })
+
+            company_name = self._get_setting("company_name", "هكبة المليون")
+            company_logo_path = self._get_setting("company_logo_path", "")
+
+            if fmt == "excel":
+                file_path, _ = QFileDialog.getSaveFileName(
+                    self, "حفظ تقرير المشتركين المستبعدين",
+                    "excluded_subscribers_report.xlsx", "Excel Files (*.xlsx)"
+                )
+                if not file_path:
+                    return
+                df = pd.DataFrame(rows, columns=cols)
+                with pd.ExcelWriter(file_path, engine='xlsxwriter') as writer:
+                    df.to_excel(writer, sheet_name='المشتركون المستبعدون', index=False, startrow=8)
+                    wb = writer.book
+                    ws = writer.sheets['المشتركون المستبعدون']
+                    setup_excel_header(
+                        workbook=wb, worksheet=ws, df=df,
+                        title="تقرير قائمة المشتركين المستبعدين",
+                        subtitle=f"الموسم: {season_lbl} | إجمالي المستبعدين: {len(rows)}",
+                        company_name=company_name, company_logo_path=company_logo_path,
+                        start_row=8
+                    )
+                    tot_fmt = wb.add_format({'bold': True, 'bg_color': '#fef3c7', 'border': 1, 'num_format': '#,##0.00', 'align': 'center'})
+                    tot_lbl = wb.add_format({'bold': True, 'bg_color': '#fef3c7', 'border': 1, 'align': 'right'})
+                    tr = len(df) + 9
+                    ws.write(tr, 0, "الإجمالي الكلي:", tot_lbl)
+                    ws.write(tr, 7, float(df["إجمالي المدفوع (ر.ي)"].sum()), tot_fmt)
+                    ws.write(tr, 8, float(df["غير المسدد (ر.ي)"].sum()), tot_fmt)
+                ModernDialog(self, "نجاح", f"تم تصدير التقرير بنجاح إلى:\n{file_path}").exec()
+            else:
+                file_path, _ = QFileDialog.getSaveFileName(
+                    self, "حفظ تقرير المشتركين المستبعدين (PDF)",
+                    "excluded_subscribers_report.pdf", "PDF Files (*.pdf)"
+                )
+                if not file_path:
+                    return
+                c = canvas.Canvas(file_path, pagesize=A4)
+                W, H = A4
+                M = 28
+                font_name = register_arabic_font()
+                DARK_GREEN = colors.HexColor("#052109")
+                GOLD = colors.HexColor("#c9a84c")
+                ROW_ALT = colors.HexColor("#f8fafc")
+                BORDER_CLR = colors.HexColor("#cbd5e1")
+                company_legal_name = self._get_setting("company_legal_name", "الاسبوعية")
+                company_record = self._get_setting("company_commercial_record", "")
+
+                page_num = 1
+                def _hdr_ex(pno):
+                    draw_pdf_header(
+                        c=c, title="تقرير قائمة المشتركين المستبعدين",
+                        subtitle=f"الموسم: {season_lbl} | إجمالي المستبعدين: {len(rows)}",
+                        page_num=pno, W=W, H=H, M=M, font_name=font_name,
+                        company_name=company_name, company_legal_name=company_legal_name,
+                        company_record=company_record, company_logo_path=company_logo_path
+                    )
+                    yy = H - 150
+                    c.setFillColor(DARK_GREEN); c.rect(M, yy - 22, W - 2*M, 22, fill=1, stroke=0)
+                    c.setFillColor(GOLD); c.setFont(font_name, 8)
+                    hdrs = ["سبب الاستبعاد", "تاريخ الاستبعاد", "المدفوع", "الفئة", "الهاتف", "الاسم", "الحساب"]
+                    xs = [M + 55, M + 135, M + 200, M + 265, M + 340, M + 445, W - M - 25]
+                    for hx, htxt in zip(xs, hdrs):
+                        c.drawCentredString(hx, yy - 15, reshape_text(htxt))
+                    return yy - 22, xs
+
+                y, xs = _hdr_ex(page_num)
+                tot_paid = 0.0
+                for idx, r in enumerate(rows):
+                    if y < M + 45:
+                        c.showPage()
+                        page_num += 1
+                        y, xs = _hdr_ex(page_num)
+                    if idx % 2 == 1:
+                        c.setFillColor(ROW_ALT)
+                        c.rect(M, y - 20, W - 2*M, 20, fill=1, stroke=0)
+                    c.setStrokeColor(BORDER_CLR)
+                    c.setLineWidth(0.3)
+                    c.line(M, y - 20, W - M, y - 20)
+
+                    c.setFillColor(colors.HexColor("#1e293b"))
+                    c.setFont(font_name, 7.5)
+                    vals = [
+                        str(r["سبب الاستبعاد"])[:20],
+                        str(r["تاريخ الاستبعاد"]),
+                        f"{r['إجمالي المدفوع (ر.ي)']:,.0f}",
+                        str(r["الفئة / المجموعة"])[:16],
+                        str(r["رقم الهاتف"]),
+                        str(r["الاسم"])[:24],
+                        str(r["رقم الحساب"]),
+                    ]
+                    for vx, vtxt in zip(xs, vals):
+                        c.drawCentredString(vx, y - 14, reshape_text(vtxt))
+                    tot_paid += r["إجمالي المدفوع (ر.ي)"]
+                    y -= 20
+
+                if y >= M + 30:
+                    c.setFillColor(DARK_GREEN); c.rect(M, y - 24, W - 2*M, 24, fill=1, stroke=0)
+                    c.setFillColor(GOLD); c.setFont(font_name, 9)
+                    c.drawCentredString(W / 2, y - 16, reshape_text(f"إجمالي المستبعدين: {len(rows)}   |   إجمالي المبالغ المسددة منهم: {tot_paid:,.0f} ر.ي"))
+
+                c.save()
+                ModernDialog(self, "نجاح", f"تم تصدير التقرير بنجاح إلى:\n{file_path}").exec()
+        except Exception as e:
+            ModernDialog(self, "خطأ", f"حدث خطأ أثناء تصدير تقرير المستبعدين: {e}").exec()
+
     def generate_subscriber_contact_list_report(self, fmt):
         """توليد تقرير قائمة المشتركين مفلتراً بحسب الموسم والفئة والمجموعة المختارة بصيغة Excel أو PDF."""
         try:
-            query = self.db.query(db_mod.Subscriber)
+            query = self.db.query(db_mod.Subscriber).filter(
+                (db_mod.Subscriber.status == None) | (func.lower(db_mod.Subscriber.status) != "rejected")
+            )
 
             # 1. فلتر الموسم
             season_id = self.rep_contact_season.currentData() if hasattr(self, 'rep_contact_season') else None

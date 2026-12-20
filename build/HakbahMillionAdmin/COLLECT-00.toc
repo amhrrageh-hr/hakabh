@@ -2948,6 +2948,9 @@
    'C:\\Users\\Mobadart '
    'Mthroh\\AppData\\Local\\Programs\\Python\\Python313\\DLLs\\sqlite3.dll',
    'BINARY'),
+  ('static\\brand_logo.jpg',
+   'D:\\project\\project-abdulalh-rajeh-alhakbh\\static\\brand_logo.jpg',
+   'DATA'),
   ('static\\css\\index.css',
    'D:\\project\\project-abdulalh-rajeh-alhakbh\\static\\css\\index.css',
    'DATA'),

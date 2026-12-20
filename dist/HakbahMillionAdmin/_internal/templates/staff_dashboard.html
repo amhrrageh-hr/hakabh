@@ -61,6 +61,9 @@
                     <span id="reg-web-text">{% if registration_open %}التسجيل مفتوح{% else %}التسجيل مغلق{% endif %}</span>
                 </button>
                 {% endif %}
+                <button type="button" onclick="openStaffPasswordModal()" class="btn-compact btn-outline" style="height: 42px; padding: 0 14px; font-weight: 700; border-radius: 10px;" title="تغيير كلمة المرور لحسابك">
+                    <span>🔑</span> كلمة المرور
+                </button>
                 <button type="button" id="btn-toggle-viewport" onclick="toggleDesktopView()" class="btn-compact btn-outline" style="height: 42px; padding: 0 16px; font-weight: 700; border-radius: 10px;" title="التبديل بين وضع متصفح الهاتف ووضع متصفح الحاسوب">
                     <span id="viewport-toggle-icon">🖥️</span> <span id="viewport-toggle-text">عرض كالحاسوب</span>
                 </button>
@@ -83,6 +86,12 @@
                 {% endif %}
             </button>
             {% if staff.role == 'مدير' %}
+            <button class="tab-btn" onclick="switchMainTab('pending-subs-tab', this); loadPendingSubscribers();">
+                <span>📝</span> طلبات التسجيل <span id="pending-subs-badge" style="display:none;background:#ef4444;color:#fff;border-radius:999px;padding:1px 7px;font-size:0.74rem;margin-right:4px;">0</span>
+            </button>
+            <button class="tab-btn" onclick="switchMainTab('subs-report-tab', this); loadSubscribersReport();">
+                <span>📋</span> كشف المسجلين
+            </button>
             <button class="tab-btn" onclick="switchMainTab('capital-tab', this); loadCapitalTab();">
                 <span>💰</span> إدارة رأس المال
             </button>
@@ -226,6 +235,27 @@
                     </div>
 
                     <form id="payment-form">
+                        <!-- البحث السريع بالاسم وعرض فئات المشترك -->
+                        <div style="background:#f8fafc;border:1.5px solid #e2e8f0;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
+                            <label for="staff-sub-search-input" style="display:block;font-size:0.86rem;font-weight:800;color:#065f46;margin-bottom:6px;">
+                                🔍 بحث سريع عن مشترك (بالاسم أو الهاتف أو الرقم الدائم)
+                            </label>
+                            <div style="display:flex;gap:8px;align-items:center;">
+                                <input type="text" id="staff-sub-search-input" autocomplete="off"
+                                    placeholder="اكتب اسم المشترك لعرض جميع فئاته المسجل بها..."
+                                    style="flex:1;padding:10px 12px;border:1.5px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:0.92rem;background:#fff;">
+                                <button type="button" id="staff-sub-search-clear" title="مسح البحث"
+                                    style="display:none;height:40px;padding:0 12px;border:1px solid #cbd5e1;border-radius:10px;background:#fff;color:#475569;font-weight:700;cursor:pointer;">
+                                    ✕
+                                </button>
+                            </div>
+                            <div id="staff-sub-search-results" style="display:none;margin-top:8px;max-height:220px;overflow-y:auto;border:1px solid #cbd5e1;border-radius:10px;background:#fff;"></div>
+                            <div id="staff-sub-categories-box" style="display:none;margin-top:10px;padding:10px 12px;border-radius:10px;background:#ecfdf5;border:1px solid #a7f3d0;">
+                                <div id="staff-sub-categories-title" style="font-size:0.84rem;font-weight:800;color:#065f46;margin-bottom:8px;"></div>
+                                <div id="staff-sub-categories-list" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
+                            </div>
+                        </div>
+
                         <div class="payment-form-grid">
                             <div class="form-group" style="margin-bottom: 0;">
                                 <label for="category_select">اختر الفئة المالية:</label>
@@ -1025,6 +1055,146 @@
         </div>
 
         <!-- ══════════════════════════════════════════════════ -->
+        <!-- TAB: طلبات التسجيل المعلقة (للمدير فقط)           -->
+        <!-- ══════════════════════════════════════════════════ -->
+        <div id="pending-subs-tab" class="tab-pane">
+            <div class="admin-card" style="padding: 20px;">
+                <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px;">
+                    <div>
+                        <h3 class="admin-card-title" style="margin:0;"><span>📝</span> طلبات التسجيل بانتظار القبول</h3>
+                        <p class="admin-card-desc" style="margin:4px 0 0;">مراجعة وقبول أو رفض المشتركين الجدد قبل انتهاء مهلة الـ 48 ساعة</p>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <input type="text" id="pending-subs-search" oninput="renderPendingSubscribers()" placeholder="🔍 بحث بالاسم أو الهاتف أو الرقم..."
+                            style="padding:7px 12px;border-radius:8px;border:1px solid #cbd5e1;font-family:inherit;font-size:0.86rem;min-width:200px;">
+                        <select id="pending-subs-cat" onchange="renderPendingSubscribers()"
+                            style="padding:7px 12px;border-radius:8px;border:1px solid #cbd5e1;font-family:inherit;font-size:0.86rem;">
+                            <option value="">كل الفئات</option>
+                            {% for category in categories %}
+                            <option value="{{ category.name }}">{{ category.name }}</option>
+                            {% endfor %}
+                        </select>
+                        <button type="button" class="btn-compact btn-primary" onclick="loadPendingSubscribers()">🔄 تحديث</button>
+                    </div>
+                </div>
+
+                <div id="pending-subs-alert" style="display:none;padding:10px 14px;border-radius:10px;font-size:0.88rem;font-weight:700;margin-bottom:14px;"></div>
+
+                <div class="table-responsive">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>الاسم الكامل</th>
+                                <th>رقم الهاتف</th>
+                                <th>الفئة</th>
+                                <th>الرقم الدائم</th>
+                                <th>تاريخ التسجيل</th>
+                                <th>المتبقي من 48 ساعة</th>
+                                <th>الإجراء</th>
+                            </tr>
+                        </thead>
+                        <tbody id="pending-subs-tbody">
+                            <tr>
+                                <td colspan="7" style="text-align:center;padding:24px;color:#64748b;">جاري تحميل الطلبات...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- نافذة سبب رفض طلب التسجيل -->
+        <div id="pending-reject-modal" class="modal-overlay" style="display:none;" onclick="if(event.target===this) closeRejectPendingModal()">
+            <div class="modal-box" style="max-width:440px;width:92%;padding:24px;border-radius:18px;background:#fff;box-shadow:0 20px 50px rgba(15,23,42,0.25);">
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+                    <h3 style="margin:0;font-size:1.1rem;font-weight:800;color:#b91c1c;">🚫 رفض طلب الانضمام</h3>
+                    <button type="button" onclick="closeRejectPendingModal()" style="background:none;border:none;font-size:1.4rem;cursor:pointer;color:#64748b;">&times;</button>
+                </div>
+                <p id="pending-reject-target" style="margin:0 0 12px;font-size:0.88rem;color:#334155;font-weight:700;"></p>
+                <label style="display:block;font-size:0.84rem;font-weight:700;color:#475569;margin-bottom:6px;">سبب الرفض (يظهر للمشترك عند الدخول):</label>
+                <textarea id="pending-reject-reason" rows="3" placeholder="مثال: لم يتم تسديد القسط الأول خلال المهلة المحددة"
+                    style="width:100%;padding:10px 12px;border:1.5px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:0.9rem;box-sizing:border-box;"></textarea>
+                <div style="display:flex;gap:8px;margin-top:14px;">
+                    <button type="button" id="pending-reject-confirm-btn" onclick="submitRejectPending()"
+                        style="flex:2;height:40px;border:none;border-radius:10px;background:#dc2626;color:#fff;font-family:inherit;font-weight:800;cursor:pointer;">تأكيد الرفض</button>
+                    <button type="button" onclick="closeRejectPendingModal()" class="btn-compact btn-outline" style="flex:1;height:40px;">إلغاء</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- ══════════════════════════════════════════════════ -->
+        <!-- TAB: كشف المسجلين / المشتركين (للمدير فقط)        -->
+        <!-- ══════════════════════════════════════════════════ -->
+        <div id="subs-report-tab" class="tab-pane">
+            <div class="admin-card" style="padding: 20px;">
+                <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px;">
+                    <div>
+                        <h3 class="admin-card-title" style="margin:0;"><span>📋</span> كشف المسجلين في النظام</h3>
+                        <p class="admin-card-desc" style="margin:4px 0 0;">معاينة وتصدير كشف المشتركين بصيغة PDF أو Excel/CSV حسب الموسم المختار (بدون المرفوضين)</p>
+                    </div>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                        <button type="button" class="btn-compact btn-primary" onclick="downloadSubscribersReport('pdf')">📄 تحميل كشف PDF</button>
+                        <button type="button" class="btn-compact btn-excel" onclick="downloadSubscribersReport('csv')">📊 تحميل Excel / CSV</button>
+                    </div>
+                </div>
+
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;align-items:end;margin-bottom:14px;">
+                    <div class="form-group" style="margin:0;">
+                        <label for="sr-category" style="font-size:0.84rem;font-weight:700;">الفئة / المجموعة:</label>
+                        <select id="sr-category" class="compact-select" style="width:100%;" onchange="loadSubscribersReport()">
+                            <option value="الكل">كل الفئات</option>
+                            {% for category in categories %}
+                            <option value="{{ category.name }}">{{ category.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label for="sr-status" style="font-size:0.84rem;font-weight:700;">حالة المشترك:</label>
+                        <select id="sr-status" class="compact-select" style="width:100%;" onchange="loadSubscribersReport()">
+                            <option value="accepted">المقبولون فقط</option>
+                            <option value="excluded">المستبعدون فقط</option>
+                            <option value="pending">قيد المراجعة</option>
+                            <option value="all">الجميع (بدون المرفوضين)</option>
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label for="sr-search" style="font-size:0.84rem;font-weight:700;">بحث سريع:</label>
+                        <input type="text" id="sr-search" class="compact-input" style="width:100%;" placeholder="الاسم، الهاتف، الرقم..." oninput="debounceSubscribersReport()">
+                    </div>
+                    <button type="button" class="btn-compact btn-outline" onclick="loadSubscribersReport()">🔄 تحديث المعاينة</button>
+                </div>
+
+                <div id="sr-summary-bar" style="display:flex;flex-wrap:wrap;gap:12px;margin-bottom:14px;font-size:0.86rem;font-weight:800;color:#0b3b28;">
+                    <span id="sr-count-badge" style="background:#eef6f2;border:1px solid #a7c9b8;padding:6px 12px;border-radius:10px;">العدد: 0</span>
+                    <span id="sr-paid-badge" style="background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;padding:6px 12px;border-radius:10px;">إجمالي المسدد: 0 ر.ي</span>
+                    <span id="sr-due-badge" style="background:#fef3c7;border:1px solid #fde68a;color:#92400e;padding:6px 12px;border-radius:10px;">المتبقي المستحق: 0 ر.ي</span>
+                </div>
+
+                <div class="table-responsive">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>م</th>
+                                <th>رقم الحساب</th>
+                                <th>الاسم الكامل</th>
+                                <th>رقم الهاتف</th>
+                                <th>الفئة / المجموعة</th>
+                                <th>الحالة</th>
+                                <th>إجمالي المسدد</th>
+                                <th>المتبقي المستحق</th>
+                            </tr>
+                        </thead>
+                        <tbody id="sr-tbody">
+                            <tr>
+                                <td colspan="8" style="text-align:center;padding:24px;color:#64748b;">اختر الفلاتر واضغط تحديث لعرض الكشف</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- ══════════════════════════════════════════════════ -->
         <!-- TAB: إدارة رأس المال (للمدير فقط)                -->
         <!-- ══════════════════════════════════════════════════ -->
         <div id="capital-tab" class="tab-pane">
@@ -1331,7 +1501,107 @@
         </div>
     </div>
 
-    <script src="/static/js/staff_core.js?v=2.5"></script>
+    <!-- نافذة تغيير كلمة المرور للموظف / المحاسب / المدير -->
+    <div id="staff-change-pwd-modal" class="modal-overlay" style="display:none;" onclick="if(event.target===this) closeStaffPasswordModal()">
+        <div class="modal-box" style="max-width:440px;width:92%;padding:24px;border-radius:18px;background:#ffffff;box-shadow:0 20px 50px rgba(15,23,42,0.25);position:relative;">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+                <h3 style="margin:0;font-size:1.15rem;font-weight:800;color:#064e3b;">🔑 تغيير كلمة المرور</h3>
+                <button type="button" onclick="closeStaffPasswordModal()" style="background:none;border:none;font-size:1.4rem;cursor:pointer;color:#64748b;line-height:1;">&times;</button>
+            </div>
+            <p style="margin:0 0 14px;font-size:0.86rem;color:#475569;">الحساب: <strong>{{ staff.name }}</strong> ({{ staff.role }})</p>
+            <form id="staff-change-pwd-form" onsubmit="submitStaffPasswordChange(event)" style="display:flex;flex-direction:column;gap:12px;">
+                <div>
+                    <label style="display:block;font-size:0.84rem;font-weight:700;color:#334155;margin-bottom:5px;">كلمة المرور الحالية</label>
+                    <input type="password" id="staff-curr-pwd" required placeholder="••••••••" style="width:100%;padding:10px 12px;border:1.5px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:0.95rem;box-sizing:border-box;">
+                </div>
+                <div>
+                    <label style="display:block;font-size:0.84rem;font-weight:700;color:#334155;margin-bottom:5px;">كلمة المرور الجديدة (6 خانات على الأقل)</label>
+                    <input type="password" id="staff-new-pwd" required minlength="6" placeholder="••••••••" style="width:100%;padding:10px 12px;border:1.5px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:0.95rem;box-sizing:border-box;">
+                </div>
+                <div>
+                    <label style="display:block;font-size:0.84rem;font-weight:700;color:#334155;margin-bottom:5px;">تأكيد كلمة المرور الجديدة</label>
+                    <input type="password" id="staff-confirm-pwd" required minlength="6" placeholder="••••••••" style="width:100%;padding:10px 12px;border:1.5px solid #cbd5e1;border-radius:10px;font-family:inherit;font-size:0.95rem;box-sizing:border-box;">
+                </div>
+                <div id="staff-pwd-msg" style="display:none;padding:10px 12px;border-radius:10px;font-size:0.86rem;font-weight:700;text-align:center;"></div>
+                <div style="display:flex;gap:8px;margin-top:4px;">
+                    <button type="submit" id="staff-pwd-submit-btn" style="flex:2;height:42px;border:none;border-radius:10px;background:linear-gradient(135deg,#10b981,#059669);color:#fff;font-family:inherit;font-weight:800;font-size:0.95rem;cursor:pointer;">حفظ كلمة المرور</button>
+                    <button type="button" onclick="closeStaffPasswordModal()" class="btn-compact btn-outline" style="flex:1;height:42px;">إلغاء</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        function openStaffPasswordModal() {
+            const modal = document.getElementById('staff-change-pwd-modal');
+            const form = document.getElementById('staff-change-pwd-form');
+            const msg = document.getElementById('staff-pwd-msg');
+            if (form) form.reset();
+            if (msg) {
+                msg.style.display = 'none';
+                msg.textContent = '';
+            }
+            if (modal) modal.style.display = 'flex';
+        }
+        function closeStaffPasswordModal() {
+            const modal = document.getElementById('staff-change-pwd-modal');
+            if (modal) modal.style.display = 'none';
+        }
+        async function submitStaffPasswordChange(e) {
+            e.preventDefault();
+            const curr = document.getElementById('staff-curr-pwd').value;
+            const nw = document.getElementById('staff-new-pwd').value.trim();
+            const conf = document.getElementById('staff-confirm-pwd').value.trim();
+            const msg = document.getElementById('staff-pwd-msg');
+            const btn = document.getElementById('staff-pwd-submit-btn');
+
+            const showPwdMsg = (text, ok) => {
+                msg.style.display = 'block';
+                msg.textContent = text;
+                msg.style.background = ok ? '#ecfdf5' : '#fef2f2';
+                msg.style.color = ok ? '#065f46' : '#991b1b';
+                msg.style.border = ok ? '1px solid #a7f3d0' : '1px solid #fecaca';
+            };
+
+            if (nw.length < 6) {
+                showPwdMsg('كلمة المرور الجديدة يجب أن تكون 6 أحرف أو أرقام على الأقل', false);
+                return;
+            }
+            if (nw !== conf) {
+                showPwdMsg('كلمة المرور الجديدة وتأكيدها غير متطابقتين', false);
+                return;
+            }
+
+            btn.disabled = true;
+            btn.textContent = 'جاري الحفظ...';
+            try {
+                const res = await fetch('/api/staff/change-password', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({
+                        current_password: curr,
+                        new_password: nw,
+                        confirm_password: conf
+                    })
+                });
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    showPwdMsg(data.message || 'تم تحديث كلمة المرور بنجاح ✅', true);
+                    setTimeout(closeStaffPasswordModal, 1500);
+                } else {
+                    showPwdMsg(data.message || 'تعذر تغيير كلمة المرور', false);
+                }
+            } catch (err) {
+                showPwdMsg('حدث خطأ في الاتصال بالسيرفر', false);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'حفظ كلمة المرور';
+            }
+        }
+    </script>
+
+    <script src="/static/js/staff_core.js?v=2.6"></script>
 
     {% if staff.role == 'مدير' %}
     <script id="categories-cycles-data" type="application/json">{{ categories_json | safe if categories_json else '[]' }}</script>
@@ -1356,6 +1626,224 @@
             } catch (err) {
                 alert('حدث خطأ أثناء تبديل الموسم');
             }
+        }
+
+        // ── إدارة طلبات التسجيل الجديدة (للمدير فقط) ──
+        let _pendingSubsItems = [];
+        let _rejectPendingTargetId = null;
+
+        function _escPending(v) {
+            return String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+        }
+
+        function _showPendingAlert(msg, ok) {
+            const el = document.getElementById('pending-subs-alert');
+            if (!el) return;
+            el.style.display = 'block';
+            el.textContent = msg;
+            el.style.background = ok ? '#ecfdf5' : '#fef2f2';
+            el.style.color = ok ? '#065f46' : '#991b1b';
+            el.style.border = ok ? '1px solid #a7f3d0' : '1px solid #fecaca';
+            setTimeout(() => { el.style.display = 'none'; }, 4000);
+        }
+
+        async function loadPendingSubscribers() {
+            const tbody = document.getElementById('pending-subs-tbody');
+            const badge = document.getElementById('pending-subs-badge');
+            try {
+                const res = await fetch('/api/admin/pending-subscribers', { cache: 'no-store' });
+                if (!res.ok) return;
+                const data = await res.json();
+                _pendingSubsItems = Array.isArray(data.items) ? data.items : [];
+                if (badge) {
+                    badge.textContent = String(_pendingSubsItems.length);
+                    badge.style.display = _pendingSubsItems.length > 0 ? 'inline-block' : 'none';
+                }
+                renderPendingSubscribers();
+            } catch (e) {
+                if (tbody) {
+                    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:24px;color:#dc2626;">تعذر تحميل طلبات التسجيل</td></tr>';
+                }
+            }
+        }
+
+        function renderPendingSubscribers() {
+            const tbody = document.getElementById('pending-subs-tbody');
+            if (!tbody) return;
+            const searchTxt = (document.getElementById('pending-subs-search')?.value || '').trim().toLowerCase();
+            const catFilter = (document.getElementById('pending-subs-cat')?.value || '').trim();
+
+            const filtered = _pendingSubsItems.filter(it => {
+                if (catFilter && it.category !== catFilter) return false;
+                if (searchTxt) {
+                    const hay = `${it.name} ${it.phone} ${it.subscriber_number}`.toLowerCase();
+                    if (!hay.includes(searchTxt)) return false;
+                }
+                return true;
+            });
+
+            if (filtered.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:28px;color:#64748b;font-weight:700;">لا توجد طلبات تسجيل معلقة حالياً ✅</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = filtered.map(it => `
+                <tr>
+                    <td style="font-weight:800;color:#0f172a;">${_escPending(it.name)}</td>
+                    <td dir="ltr" style="text-align:right;">${_escPending(it.phone)}</td>
+                    <td><span style="background:#ecfdf5;color:#065f46;border:1px solid #a7f3d0;padding:3px 9px;border-radius:999px;font-size:0.8rem;font-weight:800;">${_escPending(it.category)}</span></td>
+                    <td><span style="background:#fef3c7;color:#92400e;border:1px solid #fde68a;padding:3px 9px;border-radius:999px;font-size:0.82rem;font-weight:900;">#${_escPending(it.subscriber_number)}</span></td>
+                    <td style="font-size:0.84rem;color:#475569;">${_escPending(it.created_at)}</td>
+                    <td style="font-size:0.84rem;font-weight:700;color:#b45309;">${_escPending(it.remaining)}</td>
+                    <td>
+                        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                            <button type="button" onclick="approvePendingSubscriber(${it.id}, '${_escPending(it.name).replace(/'/g, "\\'")}')"
+                                style="padding:5px 12px;border:none;border-radius:8px;background:#10b981;color:#fff;font-family:inherit;font-size:0.82rem;font-weight:800;cursor:pointer;">✅ قبول</button>
+                            <button type="button" onclick="openRejectPendingModal(${it.id}, '${_escPending(it.name).replace(/'/g, "\\'")}')"
+                                style="padding:5px 12px;border:none;border-radius:8px;background:#ef4444;color:#fff;font-family:inherit;font-size:0.82rem;font-weight:800;cursor:pointer;">🚫 رفض</button>
+                        </div>
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        async function approvePendingSubscriber(subId, subName) {
+            if (!confirm(`هل تريد قبول طلب انضمام "${subName}" وتفعيل حسابه؟`)) return;
+            try {
+                const res = await fetch(`/api/admin/pending-subscribers/${subId}/approve`, {
+                    method: 'POST',
+                    credentials: 'same-origin'
+                });
+                const data = await res.json();
+                if (res.ok && data.success) {
+                    _showPendingAlert(data.message || 'تم قبول المشترك بنجاح ✅', true);
+                    await loadPendingSubscribers();
+                } else {
+                    _showPendingAlert(data.message || 'تعذر قبول الطلب', false);
+                }
+            } catch (e) {
+                _showPendingAlert('حدث خطأ في الاتصال بالسيرفر', false);
+            }
+        }
+
+        function openRejectPendingModal(subId, subName) {
+            _rejectPendingTargetId = subId;
+            const targetEl = document.getElementById('pending-reject-target');
+            const reasonEl = document.getElementById('pending-reject-reason');
+            const modal = document.getElementById('pending-reject-modal');
+            if (targetEl) targetEl.textContent = `المشترك: ${subName}`;
+            if (reasonEl) reasonEl.value = '';
+            if (modal) modal.style.display = 'flex';
+        }
+
+        function closeRejectPendingModal() {
+            _rejectPendingTargetId = null;
+            const modal = document.getElementById('pending-reject-modal');
+            if (modal) modal.style.display = 'none';
+        }
+
+        async function submitRejectPending() {
+            if (!_rejectPendingTargetId) return;
+            const btn = document.getElementById('pending-reject-confirm-btn');
+            const reason = (document.getElementById('pending-reject-reason')?.value || '').trim();
+            if (btn) { btn.disabled = true; btn.textContent = 'جاري الرفض...'; }
+            try {
+                const res = await fetch(`/api/admin/pending-subscribers/${_rejectPendingTargetId}/reject`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'same-origin',
+                    body: JSON.stringify({ reason })
+                });
+                const data = await res.json();
+                closeRejectPendingModal();
+                if (res.ok && data.success) {
+                    _showPendingAlert(data.message || 'تم رفض الطلب وتحرير الرقم', true);
+                    await loadPendingSubscribers();
+                } else {
+                    _showPendingAlert(data.message || 'تعذر رفض الطلب', false);
+                }
+            } catch (e) {
+                closeRejectPendingModal();
+                _showPendingAlert('حدث خطأ في الاتصال بالسيرفر', false);
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = 'تأكيد الرفض'; }
+            }
+        }
+
+        // جلب عدد الطلبات المعلقة فور فتح لوحة المدير لإظهار الشارة
+        loadPendingSubscribers();
+
+        // ── كشف المسجلين / المشتركين (للمدير فقط) ──
+        let _srDebounceTimer = null;
+
+        function debounceSubscribersReport() {
+            if (_srDebounceTimer) clearTimeout(_srDebounceTimer);
+            _srDebounceTimer = setTimeout(loadSubscribersReport, 260);
+        }
+
+        function _srBuildParams() {
+            const params = new URLSearchParams();
+            const cat = document.getElementById('sr-category')?.value || 'الكل';
+            const st = document.getElementById('sr-status')?.value || 'accepted';
+            const srch = (document.getElementById('sr-search')?.value || '').trim();
+            if (cat && cat !== 'الكل') params.set('category', cat);
+            if (st) params.set('status', st);
+            if (srch) params.set('search', srch);
+            return params;
+        }
+
+        async function loadSubscribersReport() {
+            const tbody = document.getElementById('sr-tbody');
+            const params = _srBuildParams();
+            if (tbody) {
+                tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:20px;color:#64748b;">جاري تحميل كشف المسجلين...</td></tr>';
+            }
+            try {
+                const res = await fetch('/api/admin/subscribers-report?' + params.toString(), { cache: 'no-store' });
+                if (!res.ok) return;
+                const data = await res.json();
+                const items = Array.isArray(data.items) ? data.items : [];
+
+                const countEl = document.getElementById('sr-count-badge');
+                const paidEl = document.getElementById('sr-paid-badge');
+                const dueEl = document.getElementById('sr-due-badge');
+                if (countEl) countEl.textContent = `العدد: ${data.count || 0}`;
+                if (paidEl) paidEl.textContent = `إجمالي المسدد: ${Number(data.total_paid || 0).toLocaleString()} ر.ي`;
+                if (dueEl) dueEl.textContent = `المتبقي المستحق: ${Number(data.total_due || 0).toLocaleString()} ر.ي`;
+
+                if (!tbody) return;
+                if (items.length === 0) {
+                    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:#64748b;font-weight:700;">لا يوجد مشتركون مطابقون للفلاتر المحددة</td></tr>';
+                    return;
+                }
+
+                tbody.innerHTML = items.map(it => {
+                    const stBg = it.status_key === 'accepted' ? '#ecfdf5' : (it.status_key === 'excluded' ? '#fef2f2' : '#fef3c7');
+                    const stColor = it.status_key === 'accepted' ? '#065f46' : (it.status_key === 'excluded' ? '#991b1b' : '#92400e');
+                    return `
+                        <tr>
+                            <td>${it.index}</td>
+                            <td><span style="background:#fef3c7;color:#92400e;border:1px solid #fde68a;padding:2px 8px;border-radius:999px;font-size:0.8rem;font-weight:900;">#${_escPending(it.subscriber_number)}</span></td>
+                            <td style="font-weight:800;color:#0f172a;">${_escPending(it.name)}</td>
+                            <td dir="ltr" style="text-align:right;">${_escPending(it.phone)}</td>
+                            <td>${_escPending(it.category)}</td>
+                            <td><span style="background:${stBg};color:${stColor};padding:2px 9px;border-radius:999px;font-size:0.78rem;font-weight:800;">${_escPending(it.status_label)}</span></td>
+                            <td style="color:#065f46;font-weight:800;">${Number(it.total_paid || 0).toLocaleString()} ر.ي</td>
+                            <td style="color:#b45309;font-weight:800;">${Number(it.total_due || 0).toLocaleString()} ر.ي</td>
+                        </tr>
+                    `;
+                }).join('');
+            } catch (e) {
+                if (tbody) {
+                    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:24px;color:#dc2626;">تعذر تحميل كشف المسجلين</td></tr>';
+                }
+            }
+        }
+
+        function downloadSubscribersReport(fmt) {
+            const params = _srBuildParams();
+            params.set('fmt', fmt || 'pdf');
+            window.location.href = '/api/admin/subscribers-report/export?' + params.toString();
         }
     </script>
     <script src="/static/js/staff_draw.js?v=2.9"></script>

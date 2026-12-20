@@ -18,12 +18,12 @@ class StaffMixin:
         title.setObjectName("PageTitle")
         header.addWidget(title)
 
-        btn_add = QPushButton("إنشاء حساب موظف")
-        btn_add.setObjectName("PrimaryBtn")
-        btn_add.setFixedHeight(40)
-        btn_add.clicked.connect(self.add_new_staff)
+        self.btn_add_staff = QPushButton("إنشاء حساب موظف")
+        self.btn_add_staff.setObjectName("PrimaryBtn")
+        self.btn_add_staff.setFixedHeight(40)
+        self.btn_add_staff.clicked.connect(self.add_new_staff)
         header.addStretch()
-        header.addWidget(btn_add)
+        header.addWidget(self.btn_add_staff)
         layout.addLayout(header)
 
         self.staff_scroll = QScrollArea()
@@ -41,6 +41,9 @@ class StaffMixin:
     def show_staff_management(self):
         self.content_stack.setCurrentWidget(self.page_staff)
         self._update_nav_style("إدارة الموظفين")
+        is_mgr = self.is_current_user_manager() if hasattr(self, "is_current_user_manager") else True
+        if hasattr(self, "btn_add_staff"):
+            self.btn_add_staff.setVisible(is_mgr)
         self.load_staff_list()
 
     def load_staff_list(self):
@@ -208,21 +211,24 @@ class StaffMixin:
         btn_activity.clicked.connect(lambda checked, sid=s.id: self.open_staff_activity(sid))
         actions_lay.addWidget(btn_activity, 2)
         
-        btn_del = QPushButton("حذف")
-        btn_del.setObjectName("DangerBtn")
-        btn_del.setFixedHeight(30)
-        btn_del.setStyleSheet("font-size: 11px;")
-        btn_del.clicked.connect(lambda checked, sid=s.id: self.delete_staff(sid))
-        actions_lay.addWidget(btn_del, 1)
+        is_mgr = self.is_current_user_manager() if hasattr(self, "is_current_user_manager") else True
+        if is_mgr:
+            btn_del = QPushButton("حذف")
+            btn_del.setObjectName("DangerBtn")
+            btn_del.setFixedHeight(30)
+            btn_del.setStyleSheet("font-size: 11px;")
+            btn_del.clicked.connect(lambda checked, sid=s.id: self.delete_staff(sid))
+            actions_lay.addWidget(btn_del, 1)
         
         lay.addLayout(actions_lay)
         
         # double click on card to view activity details
         card.mouseDoubleClickEvent = lambda event: self.open_staff_activity(s.id)
         
-        # Context Menu (Right Click)
-        card.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        card.customContextMenuRequested.connect(lambda pos, c=card, sid=s.id: self.show_staff_context_menu(c, pos, sid))
+        # Context Menu (Right Click) - للمدير فقط
+        if is_mgr:
+            card.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            card.customContextMenuRequested.connect(lambda pos, c=card, sid=s.id: self.show_staff_context_menu(c, pos, sid))
         
         return card
 
@@ -230,6 +236,9 @@ class StaffMixin:
         StaffActivityDialog(self, sid, self.db).exec()
 
     def add_new_staff(self):
+        if hasattr(self, "is_current_user_manager") and not self.is_current_user_manager():
+            ModernDialog(self, "صلاحية غير كافية", "إنشاء حسابات الموظفين متاح للمدير فقط.").exec()
+            return
         dlg = AddStaffDialog(self)
         if dlg.exec():
             name = dlg.ent_name.text()
@@ -261,6 +270,9 @@ class StaffMixin:
                 ModernDialog(self, "خطأ", f"حدث خطأ: {e}").exec()
 
     def delete_staff(self, sid):
+        if hasattr(self, "is_current_user_manager") and not self.is_current_user_manager():
+            ModernDialog(self, "صلاحية غير كافية", "حذف حسابات الموظفين متاح للمدير فقط.").exec()
+            return
         if ModernDialog(self, "تأكيد", "هل أنت متأكد من حذف هذا الموظف؟", is_confirm=True).exec():
             try:
                 s = self.db.get(db_mod.Staff, sid)
@@ -273,6 +285,8 @@ class StaffMixin:
                 ModernDialog(self, "خطأ", str(e)).exec()
 
     def show_staff_context_menu(self, widget, pos, sid):
+        if hasattr(self, "is_current_user_manager") and not self.is_current_user_manager():
+            return
         menu = QMenu(widget)
         # تحديد الألوان بناءً على الثيم سيكون أفضل، لكن هذا تصميم محايد وعصري
         menu.setStyleSheet("""
@@ -292,6 +306,9 @@ class StaffMixin:
         menu.exec(widget.mapToGlobal(pos))
 
     def edit_staff(self, sid):
+        if hasattr(self, "is_current_user_manager") and not self.is_current_user_manager():
+            ModernDialog(self, "صلاحية غير كافية", "تعديل بيانات الموظفين متاح للمدير فقط.").exec()
+            return
         staff = self.db.get(db_mod.Staff, sid)
         if not staff:
             return
