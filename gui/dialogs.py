@@ -1263,6 +1263,7 @@ class DrawAnimationDialog(QDialog):
         self.draw_name = draw_name
         self._is_grand_prize = ("الجائزة الكبرى" in self.draw_name)
         self._is_excluded_draw = ("قرعة المستبعدين" in self.draw_name)
+        self._display_draw_name = "قرعة الإدارة" if self._is_excluded_draw else self.draw_name
         self.winners_per_category = max(1, int(winners_per_category or 1))
         self.current_winner_round = 0
         self._cat_winners_target = 1
@@ -1534,10 +1535,10 @@ class DrawAnimationDialog(QDialog):
         title_vbox.setSpacing(2)
         if self._is_excluded_draw:
             step_lbl = QLabel(
-                f"⚖️ الفئة ({self.current_cat_index + 1} من {len(self.categories)}) — قرعة المستبعدين | المستبعدون فقط ممن لم يفوزوا مسبقاً"
+                f"⚖️ {self._display_draw_name} — الفئة ({self.current_cat_index + 1} من {len(self.categories)})"
             )
             main_title = QLabel(
-                f"📋 تقرير المستبعدين الداخلين في السحب — فئة: {cat_name}  |  عدد المؤهلين: ({len(q_entries)})"
+                f"📋 تقرير المؤهلين للسحب — فئة: {cat_name}  |  عدد المؤهلين: ({len(q_entries)})"
             )
         elif self._is_grand_prize:
             p_range = info.get("grand_period_range", "")
@@ -1716,14 +1717,8 @@ class DrawAnimationDialog(QDialog):
 
             return frame
 
-        # أ) قسم المؤهلين في هذه الدورة (أرقام المشتركين فقط، أو مع المدفوع لقرعة المستبعدين)
-        if self._is_excluded_draw:
-            q_formatted = [
-                (e["number"], f"{e.get('name', '')} | مدفوع: {float(e.get('paid_amount', 0.0)):,.0f}")
-                for e in q_entries
-            ]
-        else:
-            q_formatted = [(e["number"], "") for e in q_entries]
+        # أ) قسم المؤهلين في هذه الدورة (أرقام المشتركين فقط دون إظهار المبلغ المدفوع)
+        q_formatted = [(e["number"], "") for e in q_entries]
         q_numbers_summary = " ، ".join(e["number"] for e in q_entries) if q_entries else "لا يوجد"
         sections_lay.addWidget(
             _build_section_card(
@@ -1877,11 +1872,11 @@ class DrawAnimationDialog(QDialog):
         target_cycle = self._current_target_cycle or 1
         if self._is_grand_prize and self._cat_winners_target > 1:
             self.cat_label.setText(
-                f"✨ {self.draw_name} — فئة: {cat_name} | اختيار الفائز ({self.current_winner_round + 1} من {self._cat_winners_target}) ✨"
+                f"✨ {self._display_draw_name} — فئة: {cat_name} | اختيار الفائز ({self.current_winner_round + 1} من {self._cat_winners_target}) ✨"
             )
         else:
             self.cat_label.setText(
-                f"✨ {self.draw_name} — قرعة فئة: {cat_name} (الدورة رقم {target_cycle}) ✨"
+                f"✨ {self._display_draw_name} — قرعة فئة: {cat_name} (الدورة رقم {target_cycle}) ✨"
             )
         self.status_label.setText(f"جاري تدوير عجلة القرعة بين ({len(subs)}) مشتركين مؤهلين...")
         self.wheel_label.setStyleSheet("""
@@ -2087,7 +2082,7 @@ class DrawAnimationDialog(QDialog):
         win_num_font = 16 if is_compact else 20
         card_pad = "8px 14px" if is_compact else "12px 20px"
 
-        title = QLabel(f"🏆 التقرير النهائي للفائزين — {self.draw_name}")
+        title = QLabel(f"🏆 التقرير النهائي للفائزين — {self._display_draw_name}")
         title.setWordWrap(True)
         title.setStyleSheet(f"font-size: {title_sz}px; color: #fde047; font-weight: 900; background: transparent;")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
