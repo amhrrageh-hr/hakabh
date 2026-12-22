@@ -3598,6 +3598,21 @@ async def get_admin_subscribers_report(
     })
 
 
+@app.get("/api/admin/recent-operations")
+async def get_admin_recent_operations(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """جلب أحدث 10 عمليات فقط (تسجيل، تسديد، قرعة، مصروف) للمدير فقط."""
+    if not _is_manager(request, db):
+        return JSONResponse(status_code=403, content={"success": False, "error": "صلاحية غير كافية - متاح للمدير فقط"})
+
+    curr_s = _get_admin_selected_season(request, db)
+    season_id = curr_s.id if curr_s else None
+    items = db_mod.get_recent_operations(db, season_id=season_id, limit=10)
+    return JSONResponse(content={"success": True, "items": items})
+
+
 @app.get("/api/admin/subscribers-report/export")
 async def export_admin_subscribers_report(
     request: Request,

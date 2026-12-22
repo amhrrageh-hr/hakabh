@@ -97,6 +97,36 @@ class DashboardMixin:
         self.stats_grid.setSpacing(12)
         layout.addLayout(self.stats_grid)
 
+        # جدول آخر 10 عمليات أخيرة
+        recent_card = QFrame(); recent_card.setObjectName("StatCard")
+        recent_lay = QVBoxLayout(recent_card)
+        recent_lay.setContentsMargins(16, 14, 16, 14)
+        recent_lay.setSpacing(10)
+
+        recent_hdr = QHBoxLayout()
+        recent_title = QLabel("🕒 آخر 10 عمليات")
+        recent_title.setStyleSheet("font-size: 15px; font-weight: bold;")
+        recent_hdr.addWidget(recent_title)
+        recent_hdr.addStretch()
+        recent_hint = QLabel("تتجدد تلقائياً مع أحدث الحركات (تسجيل، تسديد، قرعة، مصروف)")
+        recent_hint.setStyleSheet("font-size: 11px; color: #64748b;")
+        recent_hdr.addWidget(recent_hint)
+        recent_lay.addLayout(recent_hdr)
+
+        self.recent_ops_table = QTableWidget(0, 5)
+        self.recent_ops_table.setHorizontalHeaderLabels(["نوع العملية", "التفاصيل", "المبلغ", "المنفّذ / الموظف", "الوقت والتاريخ"])
+        self.recent_ops_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.recent_ops_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.recent_ops_table.setAlternatingRowColors(True)
+        self.recent_ops_table.verticalHeader().setVisible(False)
+        self.recent_ops_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.recent_ops_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.recent_ops_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.recent_ops_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        self.recent_ops_table.setMinimumHeight(340)
+        recent_lay.addWidget(self.recent_ops_table)
+        layout.addWidget(recent_card)
+
         layout.addStretch(); page.setWidget(container)
         return page
 
@@ -206,6 +236,46 @@ class DashboardMixin:
         for c_i in range(cols):
             self.stats_grid.setColumnStretch(c_i, 1)
 
+        self.refresh_recent_operations(season_id)
+
+    def refresh_recent_operations(self, season_id=None):
+        """تحديث جدول آخر 10 عمليات فقط في أسفل شاشة الإحصائيات."""
+        if not hasattr(self, "recent_ops_table") or self.recent_ops_table is None:
+            return
+        try:
+            ops = db_mod.get_recent_operations(self.db, season_id=season_id, limit=10)
+            self.recent_ops_table.setRowCount(0)
+            color_map = {
+                "payment": "#059669",
+                "registration": "#2563eb",
+                "draw": "#d97706",
+                "expense": "#dc2626",
+            }
+            for row_idx, op in enumerate(ops):
+                self.recent_ops_table.insertRow(row_idx)
+                it_type = QTableWidgetItem(op.get("op_label", ""))
+                it_type.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                it_type.setForeground(QColor(color_map.get(op.get("op_key", ""), "#0f172a")))
+                font_b = it_type.font()
+                font_b.setBold(True)
+                it_type.setFont(font_b)
+
+                it_det = QTableWidgetItem(op.get("details", ""))
+                it_amt = QTableWidgetItem(op.get("amount", "—"))
+                it_amt.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                it_actor = QTableWidgetItem(op.get("actor", "—"))
+                it_actor.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                it_time = QTableWidgetItem(op.get("time", ""))
+                it_time.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+
+                self.recent_ops_table.setItem(row_idx, 0, it_type)
+                self.recent_ops_table.setItem(row_idx, 1, it_det)
+                self.recent_ops_table.setItem(row_idx, 2, it_amt)
+                self.recent_ops_table.setItem(row_idx, 3, it_actor)
+                self.recent_ops_table.setItem(row_idx, 4, it_time)
+        except Exception as e:
+            print("Error refreshing recent operations:", e)
+
     def _render_dashboard_stats_db(self):
         try:
             self.db.expire_all()
@@ -286,6 +356,46 @@ class DashboardMixin:
             self.stats_grid.addWidget(card, idx_card // cols, idx_card % cols)
         for c_i in range(cols):
             self.stats_grid.setColumnStretch(c_i, 1)
+
+        self.refresh_recent_operations(season_id)
+
+    def refresh_recent_operations(self, season_id=None):
+        """تحديث جدول آخر 10 عمليات فقط في أسفل شاشة الإحصائيات."""
+        if not hasattr(self, "recent_ops_table") or self.recent_ops_table is None:
+            return
+        try:
+            ops = db_mod.get_recent_operations(self.db, season_id=season_id, limit=10)
+            self.recent_ops_table.setRowCount(0)
+            color_map = {
+                "payment": "#059669",
+                "registration": "#2563eb",
+                "draw": "#d97706",
+                "expense": "#dc2626",
+            }
+            for row_idx, op in enumerate(ops):
+                self.recent_ops_table.insertRow(row_idx)
+                it_type = QTableWidgetItem(op.get("op_label", ""))
+                it_type.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                it_type.setForeground(QColor(color_map.get(op.get("op_key", ""), "#0f172a")))
+                font_b = it_type.font()
+                font_b.setBold(True)
+                it_type.setFont(font_b)
+
+                it_det = QTableWidgetItem(op.get("details", ""))
+                it_amt = QTableWidgetItem(op.get("amount", "—"))
+                it_amt.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                it_actor = QTableWidgetItem(op.get("actor", "—"))
+                it_actor.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                it_time = QTableWidgetItem(op.get("time", ""))
+                it_time.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+
+                self.recent_ops_table.setItem(row_idx, 0, it_type)
+                self.recent_ops_table.setItem(row_idx, 1, it_det)
+                self.recent_ops_table.setItem(row_idx, 2, it_amt)
+                self.recent_ops_table.setItem(row_idx, 3, it_actor)
+                self.recent_ops_table.setItem(row_idx, 4, it_time)
+        except Exception as e:
+            print("Error refreshing recent operations:", e)
 
     def show_online_subscribers_dialog(self):
         """نافذة تفاعلية بـ فلاتر (المدة، الفئة، البحث السريع، والتحديث) لعرض المشتركين المتصلين والنشطين."""

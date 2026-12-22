@@ -104,6 +104,9 @@
             <button class="tab-btn" onclick="switchMainTab('messaging-tab', this); loadMessagesTab();">
                 <span>📣</span> إدارة الرسائل والتوعية
             </button>
+            <button class="tab-btn" onclick="switchMainTab('recent-ops-tab', this); loadRecentOperations();">
+                <span>🕒</span> العمليات الأخيرة
+            </button>
             {% endif %}
         </div>
 
@@ -1323,6 +1326,39 @@
             </div>
         </div>
 
+        <!-- ── TAB: Recent Operations (Manager Only - Latest 10) ── -->
+        <div id="recent-ops-tab" class="tab-pane">
+            <div class="card">
+                <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+                    <div>
+                        <div class="card-title"><span>🕒</span> العمليات الأخيرة (أحدث 10 عمليات فقط)</div>
+                        <div style="font-size:0.82rem;color:var(--text-muted);margin-top:3px;">تتجدد تلقائياً عند حدوث أي عملية تسجيل أو تسديد أو قرعة أو مصروف</div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                        <span id="recent-ops-updated" style="font-size:0.8rem;color:var(--text-muted);">—</span>
+                        <button type="button" class="btn-compact btn-primary" onclick="loadRecentOperations()" style="height:36px;">🔄 تحديث</button>
+                    </div>
+                </div>
+                <div style="overflow-x:auto;">
+                    <table class="draw-table" style="width:100%;">
+                        <thead>
+                            <tr>
+                                <th style="width:46px;">#</th>
+                                <th>نوع العملية</th>
+                                <th>التفاصيل</th>
+                                <th>المبلغ</th>
+                                <th>المنفّذ / الموظف</th>
+                                <th>الوقت والتاريخ</th>
+                            </tr>
+                        </thead>
+                        <tbody id="recent-ops-tbody">
+                            <tr><td colspan="6" style="text-align:center;padding:24px;color:var(--text-muted);">جاري تحميل أحدث 10 عمليات...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
         <!-- ── MODAL: Add/Edit Message ── -->
         <div id="msg-modal" class="modal-overlay-custom">
             <div class="modal-box-custom">
@@ -1845,6 +1881,56 @@
             params.set('fmt', fmt || 'pdf');
             window.location.href = '/api/admin/subscribers-report/export?' + params.toString();
         }
+
+        async function loadRecentOperations() {
+            const tbody = document.getElementById('recent-ops-tbody');
+            const updatedLbl = document.getElementById('recent-ops-updated');
+            if (!tbody) return;
+            try {
+                const res = await fetch('/api/admin/recent-operations');
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'خطأ في التحميل');
+                const items = data.items || [];
+                if (updatedLbl) {
+                    const now = new Date();
+                    updatedLbl.textContent = 'آخر تحديث: ' + now.toLocaleTimeString('ar-YE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                }
+                if (!items.length) {
+                    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--text-muted);">لا توجد عمليات مسجلة بعد.</td></tr>';
+                    return;
+                }
+                const badgeStyles = {
+                    payment: { bg: '#ecfdf5', color: '#065f46', icon: '💳' },
+                    registration: { bg: '#eff6ff', color: '#1d4ed8', icon: '📝' },
+                    draw: { bg: '#fef3c7', color: '#92400e', icon: '🏆' },
+                    expense: { bg: '#fef2f2', color: '#991b1b', icon: '💸' }
+                };
+                tbody.innerHTML = items.map((it, idx) => {
+                    const st = badgeStyles[it.op_key] || { bg: '#f1f5f9', color: '#334155', icon: '📌' };
+                    return `
+                        <tr>
+                            <td style="font-weight:800;color:#64748b;">${idx + 1}</td>
+                            <td><span style="background:${st.bg};color:${st.color};padding:3px 10px;border-radius:999px;font-size:0.8rem;font-weight:800;white-space:nowrap;">${st.icon} ${_escPending(it.op_label)}</span></td>
+                            <td style="font-weight:700;color:#0f172a;">${_escPending(it.details)}</td>
+                            <td style="font-weight:800;color:#065f46;">${_escPending(it.amount)}</td>
+                            <td>${_escPending(it.actor)}</td>
+                            <td dir="ltr" style="text-align:right;color:#475569;font-size:0.84rem;">${_escPending(it.time)}</td>
+                        </tr>
+                    `;
+                }).join('');
+            } catch (e) {
+                if (tbody) {
+                    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:24px;color:#dc2626;">تعذر تحميل العمليات الأخيرة</td></tr>';
+                }
+            }
+        }
+
+        setInterval(() => {
+            const tabEl = document.getElementById('recent-ops-tab');
+            if (tabEl && tabEl.classList.contains('active')) {
+                loadRecentOperations();
+            }
+        }, 30000);
     </script>
     <script src="/static/js/staff_draw.js?v=2.9"></script>
     <script src="/static/js/staff_capital.js?v=1.1"></script>

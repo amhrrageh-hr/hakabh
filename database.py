@@ -1852,3 +1852,116 @@ def render_payment_sms_message(db, sub, amount: float, staff_name: str = "") -> 
     for k, v in replacements.items():
         out = out.replace(k, v)
     return out
+
+
+def get_recent_operations(db: Session, season_id: int | None = None, limit: int = 10) -> list[dict]:
+    """جلب أحدث العمليات (تسجيل، تسديد، قرعة، مصروف) مرتبة من الأحدث للأقدم بحد أقصى (limit)."""
+    limit = max(1, min(int(limit or 10), 50))
+    use_season = bool(season_id and season_id != -1)
+    events: list[tuple[datetime.datetime, int, dict]] = []
+
+    def _fmt_amount(val) -> str:
+        try:
+            f = float(val or 0.0)
+            return f"{f:,.0f} ر.ي" if f.is_integer() else f"{f:,.2f} ر.ي"
+        except Exception:
+            return "—"
+
+    # 1. تسديدات الأقساط
+    q_pay = (
+        db.query(Payment, Subscriber, Staff)
+        .join(Subscriber, Payment.subscriber_id == Subscriber.id)
+        .outerjoin(Staff, Payment.staff_id == Staff.id)
+        .filter(Payment.is_paid == True, Payment.paid_date != None)
+    )
+    if use_season:
+        q_pay = q_pay.filter(Subscriber.season_id == season_id)
+    for pay, sub, st in q_pay.order_by(Payment.paid_date.desc(), Payment.id.desc()).limit(limit).all():
+        dt = pay.paid_date
+        if not dt:
+            continue
+        cyc = f" (دورة {pay.cycle_number})" if pay.cycle_number else ""
+        events.append((
+            dt,
+            int(pay.id or 0),
+            {
+                "op_key": "payment",
+                "op_label": "تسديد قسط",
+                "details": f"{sub.name} (#{sub.subscriber_number}){cyc}",
+                "amount": _fmt_amount(pay.amount),
+                "actor": st.name if st and st.name else "الإدارة",
+                "time": dt.strftime("%Y-%m-%d %H:%M"),
+            },
+        ))
+
+    # 2. تسجيل المشتركين الجدد
+    q_sub = db.query(Subscriber).filter(Subscriber.created_at != None)
+    if use_season:
+        q_sub = q_sub.filter(Subscriber.season_id == season_id)
+    status_ar = {"accepted": "مقبول", "pending": "معلق", "excluded": "مستبعد"}
+    for sub in q_sub.order_by(Subscriber.created_at.desc(), Subscriber.id.desc()).limit(limit).all():
+        dt = sub.created_at
+        if not dt:
+            continue
+        st_lbl = status_ar.get(sub.status or "", sub.status or "")
+        cat_lbl = f" — {sub.category}" if sub.category else ""
+        events.append((
+            dt,
+            int(sub.id or 0),
+            {
+                "op_key": "registration",
+                "op_label": "تسجيل مشترك",
+                "details": f"{sub.name} (#{sub.subscriber_number}{cat_lbl}) [{st_lbl}]",
+                "amount": "—",
+                "actor": "التسجيل الإلكتروني / الإدارة",
+                "time": dt.strftime("%Y-%m-%d %H:%M"),
+            },
+        ))
+
+    # 3. نتائج القرعة والفائزون
+    q_win = db.query(Winner).filter(Winner.draw_date != None)
+    if use_season:
+        q_win = q_win.filter(Winner.season_id == season_id)
+    for w in q_win.order_by(Winner.draw_date.desc(), Winner.id.desc()).limit(limit).all():
+        dt = w.draw_date
+        if not dt:
+            continue
+        cyc = f" — دورة {w.cycle_number}" if w.cycle_number else ""
+        amt_txt = _fmt_amount(w.payout_amount) if getattr(w, "payout_amount", None) else "—"
+        events.append((
+            dt,
+            int(w.id or 0),
+            {
+                "op_key": "draw",
+                "op_label": "إجراء قرعة",
+                "details": f"{w.draw_type or 'قرعة'} — الفائز #{w.subscriber_number}{cyc}",
+                "amount": amt_txt,
+                "actor": "الإدارة",
+                "time": dt.strftime("%Y-%m-%d %H:%M"),
+            },
+        ))
+
+    # 4. المصروفات
+    q_exp = db.query(Expense).filter(Expense.date != None)
+    if use_season:
+        q_exp = q_exp.filter(Expense.season_id == season_id)
+    for exp in q_exp.order_by(Expense.date.desc(), Expense.id.desc()).limit(limit).all():
+        dt = exp.date
+        if not dt:
+            continue
+        cat_txt = f" ({exp.category})" if exp.category else ""
+        events.append((
+            dt,
+            int(exp.id or 0),
+            {
+                "op_key": "expense",
+                "op_label": "تسجيل مصروف",
+                "details": f"{exp.title or 'مصروف'}{cat_txt}",
+                "amount": _fmt_amount(exp.amount),
+                "actor": "الإدارة",
+                "time": dt.strftime("%Y-%m-%d %H:%M"),
+            },
+        ))
+
+    events.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return [item[2] for item in events[:limit]]
